@@ -156,7 +156,7 @@ test('the photo supplied by the signed-in identity remains supported',async()=>{
  assert.equal((await ref.get()).get('avatar_url'),photoURL);
 });
 
-test('the profile guard alone still allows an ordinary post edit with a fenced attachment',async()=>{
+test('an ordinary post edit cannot attach fenced media without a verified ticket',async()=>{
  const parent=db.doc('discussion_feed/independent-post');
  await parent.set({userId:'uploader',storageDraft:false,media:[]});
  const file=bucket.file('feed/post-edit-reference.jpg');
@@ -180,8 +180,8 @@ test('the profile guard alone still allows an ordinary post edit with a fenced a
    {update:{name:base+parent.path,fields:{mediaUrl:{stringValue:reference}}},
     updateMask:{fieldPaths:['mediaUrl']}},
   ]});
-  assert.equal(update.status,200,await update.text());
-  assert.equal((await parent.get()).get('mediaUrl'),reference);
+  assert.equal(update.status,403,await update.text());
+  assert.equal((await parent.get()).get('mediaUrl'),undefined);
  }finally{await config.delete();}
 });
 
@@ -203,7 +203,7 @@ test('Work Order read and delete permissions remain unchanged',async()=>{
  assert.equal((await ref.get()).exists,false);
 });
 
-test('retaining formerly attached bytes preserves a historical download link after its parent is gone',async()=>{
+test('revocation closes a detached attachment’s old download link while keeping its bytes',async()=>{
  const content='disposable attachment';
  const uploadToken=randomUUID();
  const parent=db.doc('discussion_feed/token-check');
@@ -221,6 +221,23 @@ test('retaining formerly attached bytes preserves a historical download link aft
  const retained=await fetch(url);
  assert.equal(retained.status,200);
  assert.equal(await retained.text(),content);
+ // The emulator stores its tokens separately from editable custom metadata. Use
+ // its Firebase admin endpoint for the access test. The production JSON PATCH
+ // contract (no replacement token) is tested in mediaTokenRevocation.test.cjs.
+ const [before]=await file.getMetadata();
+ const emulatorRevoke=new URL(url);
+ emulatorRevoke.search='';
+ emulatorRevoke.searchParams.set('delete_token',uploadToken);
+ assert.equal((await fetch(emulatorRevoke,{method:'POST'})).status,403);
+ const result=await fetch(emulatorRevoke,{method:'POST',headers:{Authorization:'Bearer owner'}});
+ assert.equal(result.status,200);
+ const [after]=await file.getMetadata();
+ assert.equal(after.generation,before.generation);
+ assert.equal(after.crc32c,before.crc32c);
+ assert.equal(after.metadata.recordId,parent.id);
+ const denied=await fetch(url);
+ assert.ok([401,403,404].includes(denied.status));
+
 });
 
 const {handleDeletedPost,deletedPostJob}=require('./postMediaCleanup.cjs');
@@ -251,6 +268,10 @@ test('the actual reference issuer binds new tickets to the object transaction',a
  const input={collection,recordId:id,media:[{type:'image',url:path}]};
  const first=Date.now();
  assert.deepEqual(await authorizeReferences(db,storage,'uploader',input),{authorized:true});
+ const fields={media:{arrayValue:{values:[{mapValue:{fields:{
+  type:{stringValue:'image'},url:{stringValue:path},
+ }}}]}},mediaUrl:{stringValue:path}};
+ assert.equal((await clientWrite(collection+'/'+id,fields,undefined,['media','mediaUrl'])).status,200);
  const object=(await objectStateRef(db,path).get()).data();
  assert.ok(object.referenceUntil>=first+900000);
  await assert.rejects(claim(target(path,{now:first})),{reason:'pending_reference_grant'});

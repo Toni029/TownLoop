@@ -48,3 +48,20 @@ The Auth, Firestore and Storage emulator test claims an actual fixture object in
 3. Verify the existing Android build can display active assets through authenticated downloads before changing download-link issuance. Then verify that future removed records cannot leave publicly retrievable files. Physical cleanup of inaccessible bytes can remain an explicit post-launch task if retention and account-deletion requirements are met.
 
 No production cleanup worker, rule, receipt, upload configuration, client, or data changed in this verification.
+
+## November 25, 2026 production disposition
+
+The authorized response was a metadata-only change to one exact live generation. The inventory covered the three managed Storage prefixes and 395 Firestore documents across both databases. The applicable Storage rules and media-provenance receipt matched the current release.
+
+| Object identifier (hash prefix) | Disposition |
+| --- | --- |
+| `ba1e8bcf7b80` (Marketplace) | No canonical or alternate parent, live references or evidence reports. A matching expired server-issued grant confirmed the owner and exact listing attachment. Removed the existing Firebase token using both generation and metageneration checks. Provider readback found no token. Generation, size, checksum, and ownership metadata matched the preflight. |
+| `8baf5082751e` (Discussion) | Preserved. Prior cleanup manifests hold it for missing metadata or unverifiable ownership. Existing token remains unrevoked. |
+| `61a9b06aa311` (Work Orders) | Preserved. The media-provenance quarantine covers this object. Existing token remains unrevoked. |
+| Other three objects in scope | Live authorized parents or references. No metadata changed. |
+
+The tests use disposable files to verify old-link denial. The emulator maintains download tokens separately from GCS custom metadata, so its Firebase admin endpoint tests the HTTP access transition. The GCS PATCH request and ambiguous-response handling have separate tests, and the production readback confirmed the actual metadata change. No resident media was downloaded.
+
+The local Firestore candidate closes the demonstrated direct attachment edit in canonical Discussion and Marketplace records by requiring the existing exact-value server ticket for media changes. Unchanged media and ordinary text edits can proceed without another lookup. Profile rules and directory validation remain in the same local checkpoint. Neither change establishes coverage for legacy references, arbitrary previews, every Work Order path, or the existing direct removal actions.
+
+**NO-GO.** Current individual removals can delete or edit a Firestore record without waiting for token revocation. If Storage is unavailable, deletion of the record still succeeds and an old link may remain usable. The smallest remaining workflow change is to make eligible removals start through the trusted backend, save the exact-generation revocation intent, and complete the Firestore change only after verifying obsolete link access is revoked. The final write must preserve active shared references and held material, and the direct client path must require the verified result. Do not activate physical cleanup to address link access. The two uncertain token-bearing files also need either verified disposition or an authenticated replacement access path before revoking their old links.

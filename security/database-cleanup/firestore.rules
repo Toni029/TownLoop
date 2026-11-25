@@ -241,18 +241,35 @@ service cloud.firestore {
       allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, true) && socialQuota('marketItems/'+itemId, true) && uploadTicketIntegrity());
       allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, true) || isManager()));
     }
+    function emptySocialAttachments(data) {
+      return data.get('media', []) == [] && data.get('mediaUrl', '') == '';
+    }
+    function socialAttachmentChangeAllowed(collectionName, postId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return !after.diff(before).affectedKeys().hasAny(['media', 'mediaUrl']) ||
+        emptySocialAttachments(after) || authorizedSocialAttachments(collectionName, postId, before, after);
+    }
+    function authorizedSocialAttachments(collectionName, postId, before, after) {
+      let quota = get(/databases/$(database)/documents/safety_limits/$(request.auth.uid)).data;
+      let ticket = quota.get('recordMediaAuthorizations', {}).get(collectionName + ':' + postId, {});
+      return ticket.get('ownerUid', '') == before.get('userId', before.get('authorId', '')) &&
+        ticket.get('collection', '') == collectionName && ticket.get('recordId', '') == postId &&
+        ticket.expiresAt > request.time && after.get('media', []) == ticket.desired.media &&
+        after.get('mediaUrl', '') == ticket.desired.mediaUrl;
+    }
     match /marketplace_posts/{postId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/marketplace_posts/$(postId)) || published(resource.data) || socialOwner(resource.data, false));
       allow list: if isApproved() && published(resource.data);
-      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('marketplace_posts', postId) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, false, true)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'listings', 'marketplace_posts/'+postId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, true) && socialQuota('marketplace_posts/'+postId, true) && uploadTicketIntegrity());
+      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('marketplace_posts', postId) && emptySocialAttachments(request.resource.data) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, false, true)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'listings', 'marketplace_posts/'+postId) && uploadTicketIntegrity());
+      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, true) && socialQuota('marketplace_posts/'+postId, true) && uploadTicketIntegrity() && socialAttachmentChangeAllowed('marketplace_posts', postId));
       allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, false) || isManager()));
     }
     match /discussion_feed/{postId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/discussion_feed/$(postId)) || published(resource.data) || socialOwner(resource.data, false));
       allow list: if isApproved() && published(resource.data);
-      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('discussion_feed', postId) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, false, false)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'posts', 'discussion_feed/'+postId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, false) && socialQuota('discussion_feed/'+postId, false) && uploadTicketIntegrity());
+      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('discussion_feed', postId) && emptySocialAttachments(request.resource.data) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, false, false)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'posts', 'discussion_feed/'+postId) && uploadTicketIntegrity());
+      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, false) && socialQuota('discussion_feed/'+postId, false) && uploadTicketIntegrity() && socialAttachmentChangeAllowed('discussion_feed', postId));
       allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, false) || isManager()));
     }
     function unallocatedOrder(orderId) {
