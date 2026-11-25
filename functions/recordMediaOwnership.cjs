@@ -5,6 +5,7 @@ const {getApp}=require('firebase-admin/app');
 const {createHash}=require('node:crypto');
 const {budget}=require('./abuseLimits.cjs');
 const {assertReferenceWritesAllowed}=require('./referenceWriteBarrier.cjs');
+const {isObjectFencePath,objectStateRef,reserveObjectGrant}=require('./mediaObjectCoordination.cjs');
 const BUCKET='cc-livingcommunity-app.firebasestorage.app';
 const COLLECTIONS=['marketplace_posts','discussion_feed','work_orders'];
 const fail=(code)=>{throw Object.assign(Error(code),{code});};
@@ -16,11 +17,12 @@ async function authorizeReferences(db,bucket,uid,input){
  if(order&&media.length||!order&&(photos.length||photo))fail('invalid-argument');
  const desired={media:media.map(m=>({type:m.type,url:m.url,...(typeof m.name==='string'?{name:m.name}:{})})),mediaUrl:media[0]?.url||'',photos:[...photos],photoUrl:photos[0]||'',commentPhoto:photo};
  const urls=[...new Set(order?[...photos,photo].filter(Boolean):media.map(m=>m.url))];if(urls.some(x=>x.length>4000))fail('invalid-argument');
+ const paths=[...new Set(urls.map(canonicalPath))];if(paths.includes(null))fail('invalid-argument');
  const ref=db.doc(collection+'/'+recordId);
  const first=await db.runTransaction(async tx=>{await assertReferenceWritesAllowed(tx,db);const [p,u,r]=await Promise.all([tx.get(ref),tx.get(db.doc('users/'+uid)),tx.get(db.doc('account_access_revocations/'+uid))]);const profile=u.data(),parent=p.data();if(!p.exists||r.exists||profile?.approved!==true||profile.deletionPending||!['resident','crew','admin','vip'].includes(profile.role))fail('permission-denied');const own=(parent.userId??parent.authorId)===uid,staff=['admin','vip','crew'].includes(profile.role);if(order?!(own||staff&&parent.storageDraft===false):!(own||['admin','vip'].includes(profile.role)))fail('permission-denied');const apply=await budget(tx,db,uid,'expensiveRead','media:'+collection+':'+recordId,Date.now());apply();return p;});
  const parent=first.data(),owner=parent.userId??parent.authorId;const policy=(await db.doc('deletion_policies/media').get()).data();
  const existing=references(Object.fromEntries(['media','mediaUrl','photos','photoUrl','comments'].filter(k=>parent[k]!=null).map(k=>[k,parent[k]]))).paths;
- for(const url of urls){const path=canonicalPath(url);if(!path)fail('invalid-argument');let metadata;try{[metadata]=await bucket.file(path).getMetadata();}catch{fail('failed-precondition');}
+ for(const path of paths){let metadata;try{[metadata]=await bucket.file(path).getMetadata();}catch{fail('failed-precondition');}
   // Existing legacy associations may be retained in THIS record only, never imported into another.
   if(existing.includes(path))continue;
   if(metadata.name!==path||metadata.metadata?.collection!==collection||metadata.metadata?.recordId!==recordId||!metadata.metageneration||!trustedMedia(metadata,{collection,recordId,uid:order?metadata.metadata?.uploadedBy:owner,databaseId:'(default)'},policy)||(!order&&metadata.metadata.uploadedBy!==owner))fail('permission-denied');
@@ -31,7 +33,10 @@ async function authorizeReferences(db,bucket,uid,input){
   const owns=(data.userId??data.authorId)===uid,staff=['admin','vip','crew'].includes(profile.role);
   if(order?!(owns||staff&&data.storageDraft===false):!(owns||['admin','vip'].includes(profile.role)))fail('permission-denied');
   const at=Date.now(),tickets=Object.fromEntries(Object.entries(c.data()?.recordMediaAuthorizations||{}).filter(([,v])=>v.expiresAt?.toMillis?.()>at).slice(-3));
-  tickets[collection+':'+recordId]={collection,recordId,ownerUid:data.userId??data.authorId??'',desired,expiresAt:new Date(at+15*60000)};
+  const expiresAt=at+15*60000;
+  const objects=await Promise.all(paths.filter(isObjectFencePath).map(path=>tx.get(objectStateRef(db,path))));
+  for(const object of objects)reserveObjectGrant(tx,object,'reference',expiresAt,at);
+  tickets[collection+':'+recordId]={collection,recordId,ownerUid:data.userId??data.authorId??'',desired,expiresAt:new Date(expiresAt)};
   if(c.exists)tx.update(control,{recordMediaAuthorizations:tickets});else tx.set(control,{recordMediaAuthorizations:tickets});
  });return{authorized:true};
 }

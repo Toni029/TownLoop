@@ -16,7 +16,7 @@ function fixture() {
  const db = { doc: path => ({path}), runTransaction: fn => {
   const result = pending.then(async () => {
    const next = new Map([...records].map(([key,value]) => [key,clone(value)])); let wrote = false;
-   const tx = { get: async ref => { assert.equal(wrote,false,'all reads must precede writes'); return {exists:next.has(ref.path),data:()=>clone(next.get(ref.path))}; },
+   const tx = { get: async ref => { assert.equal(wrote,false,'all reads must precede writes'); return {ref,exists:next.has(ref.path),data:()=>clone(next.get(ref.path))}; },
     set: (ref,data,options) => { wrote = true; next.set(ref.path, options?.merge ? {...next.get(ref.path),...clone(data)} : clone(data)); },
     update: (ref,data) => { wrote = true; assert.ok(next.has(ref.path)); next.set(ref.path,{...next.get(ref.path),...clone(data)}); } };
    const result = await fn(tx); records.clear(); for (const entry of next) records.set(...entry); return result;
@@ -139,10 +139,11 @@ test('scoped entry exports only media functions with App Check enforcement disab
   'firebase-functions/v2/storage':{onObjectFinalized:(options,handler)=>({options,handler})},
   'firebase-admin/firestore':{getFirestore:()=>({fixture:true})},
   'firebase-admin/auth':{getAuth:()=>({getUser:async uid=>({uid})})},
+  'firebase-admin/storage':{getStorage:()=>assert.fail('The ordinary upload and finalizer paths need no Storage access.')},
   'firebase-admin/app':{getApp:()=>({options:{storageBucket:BUCKET}}),getApps:()=>[],initializeApp:()=>{initialized=true;}},
   './mediaUploadQuota.cjs':{issueAuthenticated:async(...args)=>{calls.push(['issue',...args]);return{reservationId:'fixture'};},finalized:async(...args)=>{calls.push(['finalized',...args]);return true;}},
  };
- const exports={};vm.runInNewContext(fs.readFileSync(require.resolve('./media-upload-entry.cjs'),'utf8'),{exports,require:key=>{assert.ok(modules[key],key);return modules[key];}});
+ const exports={};vm.runInNewContext(fs.readFileSync(require.resolve('./media-upload-entry.cjs'),'utf8'),{exports,process:{env:{}},require:key=>{assert.ok(modules[key],key);return modules[key];}});
  assert.equal(initialized,true);assert.deepEqual(Object.keys(exports).sort(),['completeMediaUpload','issueMediaUpload']);
  assert.equal(exports.issueMediaUpload.options.enforceAppCheck,false);
  const request={auth:{uid:'resident'},data:{}};await exports.issueMediaUpload.handler(request);assert.equal(calls[0][3],request);

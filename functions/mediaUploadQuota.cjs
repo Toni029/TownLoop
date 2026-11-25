@@ -3,6 +3,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { budget } = require('./abuseLimits.cjs');
 const { approved } = require('./inbox-policy.cjs');
 const { assertReferenceWritesAllowed } = require('./referenceWriteBarrier.cjs');
+const { isObjectFencePath, objectStateRef, assertObjectWritable, reserveObjectGrant } = require('./mediaObjectCoordination.cjs');
 const { ms } = require('./abusePolicy.cjs');
 const TTL_MS = 60 * 60 * 1000;
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -12,7 +13,7 @@ const fail = code => { throw Error(code); };
 function uploadInput(uid, data) {
   if (typeof uid !== 'string' || !uid || uid.includes('/') || uid.length > 128) fail('unauthenticated');
   const { path, bytes, contentType, metadata } = data || {};
-  if (typeof path !== 'string' || path.length > 400 || !/^(work_orders|feed|marketplace)\/[^/\u0000-\u001f\\]{1,350}$/.test(path) || ['.', '..'].includes(path.split('/')[1]) ||
+  if (!isObjectFencePath(path) ||
       !Number.isSafeInteger(bytes) || bytes <= 0 || bytes >= MAX_BYTES || typeof contentType !== 'string' || !metadata || typeof metadata !== 'object' || Array.isArray(metadata)) fail('invalid-argument');
   if (Object.keys(metadata).length !== CORE_METADATA.length || !CORE_METADATA.every(key => typeof metadata[key] === 'string') ||
       metadata.uploadedBy !== uid || metadata.securityVersion !== '1' || !/^[A-Za-z0-9_-]{1,128}$/.test(metadata.recordId)) fail('invalid-argument');
@@ -48,11 +49,13 @@ async function issue(db, uid, data, { now = Date.now() } = {}) {
   const id = reservationId(uid, input.path), quotaRef = db.doc(`safety_limits/${uid}`), parentRef = db.doc(`${input.metadata.collection}/${input.metadata.recordId}`), freshGeneration = randomUUID();
   return db.runTransaction(async tx => {
     await assertReferenceWritesAllowed(tx, db);
-    const [user, parent, quota, revocation] = await Promise.all([
+    const [user, parent, quota, revocation, object] = await Promise.all([
       tx.get(db.doc(`users/${uid}`)), tx.get(parentRef), tx.get(quotaRef), tx.get(db.doc(`account_access_revocations/${uid}`)),
+      tx.get(objectStateRef(db,input.path)),
     ]);
     if (revocation.exists) fail('permission-denied');
     authorizeParent(uid, user.data(), parent.data(), input, now);
+    assertObjectWritable(object);
     const old = quota.data() || {}, uploads = old.uploads || {}, existing = uploads[id];
     if (existing && ms(existing.expiresAt) > now && (existing.metadata.collection !== input.metadata.collection || existing.metadata.recordId !== input.metadata.recordId)) fail('failed-precondition');
     const generation = parent.data().mediaUploadGeneration;
@@ -66,12 +69,14 @@ async function issue(db, uid, data, { now = Date.now() } = {}) {
       // Restore a missing projection only within the same server-owned parent generation.
       // A deleted/recreated parent must pay for a new reservation even for the same path.
       if (!projection) tx.update(parentRef, { mediaUploadTickets: { ...liveTickets(parent.data().mediaUploadTickets, now), [id]: existing } });
+      reserveObjectGrant(tx,object,'upload',ms(existing.expiresAt),now);
       return { reservationId: id, expiresAt: ms(existing.expiresAt) };
     }
     const apply = await budget(tx, db, uid, 'media', id, now, input.bytes);
     const retained = liveTickets(uploads, now);
     const expiresAt = now + TTL_MS;
     retained[id] = { ...input, parentGeneration, status: 'issued', issuedAt: new Date(now), expiresAt: new Date(expiresAt) };
+    reserveObjectGrant(tx,object,'upload',expiresAt,now);
     apply();
     // update replaces the map, actually removing expired entries instead of recursively merging them.
     tx.update(quotaRef, { uploads: retained });
@@ -102,7 +107,9 @@ async function finalized(db, object, { bucket, now = Date.now() } = {}) {
         createdAt < ms(ticket.issuedAt) || createdAt > ms(ticket.expiresAt)) return false;
     if (!['issued', 'complete'].includes(ticket.status) || ticket.status === 'complete' && ticket.generation !== String(object.generation)) return false;
     const parentRef = db.doc(`${ticket.metadata.collection}/${ticket.metadata.recordId}`);
-    const parentSnapshot = await tx.get(parentRef), parent = parentSnapshot.data(), projection = parent?.mediaUploadTickets?.[id];
+    const [parentSnapshot,objectState] = await Promise.all([tx.get(parentRef),tx.get(objectStateRef(db,object.name))]);
+    if (objectState.exists && objectState.data()?.state !== 'open') return false;
+    const parent = parentSnapshot.data(), projection = parent?.mediaUploadTickets?.[id];
     const complete = ticket.status === 'complete' ? ticket : { ...ticket, status: 'complete', generation: String(object.generation), completedAt: new Date(now) };
     if (ticket.status === 'issued') tx.update(ref, { uploads: { ...old.uploads, [id]: complete } });
     if (parentSnapshot.exists && parent.mediaUploadGeneration === ticket.parentGeneration && projection?.status === 'issued' && sameTicket(projection, ticket)) {
