@@ -1,3 +1,4 @@
+import { removeRecord } from "../media/removeRecord";
 import {authorizeReferences} from '../media/authorizeReferences';
 import {runBudgetedTransaction} from "../../../src/security/abuseBudget";
 import { allocateWorkOrder } from "../../../src/data/allocateWorkOrder";
@@ -9,7 +10,6 @@ import {
 } from "firebase/firestore";
 import {
   canCreateWorkOrder,
-  canDeleteWorkOrder,
   canViewWorkOrder,
   isCrew,
 } from "../../../src/utils/permissions";
@@ -69,6 +69,7 @@ export async function changeWorkOrder(
 ) {
   return runWorkOrder(`order:${id}`, async () => {
     const user = await approvedUser();
+    if (action === "delete") return removeRecord("work_orders", id);
     if(photo)await authorizeReferences("work_orders",id,{photo});
     const reference = doc(db, "work_orders", id);
     await runBudgetedTransaction(db, String(user.id), async (tx) => {
@@ -78,12 +79,6 @@ export async function changeWorkOrder(
       const order = readWorkOrder(id, snap.data());
       if (!canViewWorkOrder(order, user))
         throw new Error("You cannot access this work order.");
-      if (action === "delete") {
-        if (!canDeleteWorkOrder(order, user))
-          throw new Error("You cannot delete this work order.");
-        tx.delete(reference);
-        return;
-      }
       if (action === "deleteComment") {
         const patch = removeResolutionComment(order, user, text, new Date().toISOString());
         if (!patch) return;

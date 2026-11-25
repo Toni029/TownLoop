@@ -199,8 +199,8 @@ test('Work Order read and delete permissions remain unchanged',async()=>{
  assert.equal((await request('order-crew@example.test','GET')).status,200);
  assert.equal((await request('order-crew@example.test','DELETE')).status,403);
  assert.equal((await request('uploader@example.test','DELETE')).status,403);
- assert.ok([200,204].includes((await request('order-vip@example.test','DELETE')).status));
- assert.equal((await ref.get()).exists,false);
+ assert.equal((await request('order-vip@example.test','DELETE')).status,403);
+ assert.equal((await ref.get()).exists,true);
 });
 
 test('revocation closes a detached attachment’s old download link while keeping its bytes',async()=>{

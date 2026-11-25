@@ -250,27 +250,33 @@ service cloud.firestore {
       return !after.diff(before).affectedKeys().hasAny(['media', 'mediaUrl']) ||
         emptySocialAttachments(after) || authorizedSocialAttachments(collectionName, postId, before, after);
     }
-    function authorizedSocialAttachments(collectionName, postId, before, after) {
-      let quota = get(/databases/$(database)/documents/safety_limits/$(request.auth.uid)).data;
-      let ticket = quota.get('recordMediaAuthorizations', {}).get(collectionName + ':' + postId, {});
+    function recordAttachmentTicket(collectionName, id) {
+      return get(/databases/$(database)/documents/safety_limits/$(request.auth.uid)).data
+        .get('recordMediaAuthorizations', {}).get(collectionName + ':' + id, {});
+    }
+    function validAttachmentTicket(ticket, collectionName, id, before) {
       return ticket.get('ownerUid', '') == before.get('userId', before.get('authorId', '')) &&
-        ticket.get('collection', '') == collectionName && ticket.get('recordId', '') == postId &&
-        ticket.expiresAt > request.time && after.get('media', []) == ticket.desired.media &&
-        after.get('mediaUrl', '') == ticket.desired.mediaUrl;
+        ticket.get('collection', '') == collectionName && ticket.get('recordId', '') == id &&
+        ticket.expiresAt > request.time;
+    }
+    function authorizedSocialAttachments(collectionName, postId, before, after) {
+      let ticket = recordAttachmentTicket(collectionName, postId);
+      return validAttachmentTicket(ticket, collectionName, postId, before) &&
+        after.get('media', []) == ticket.desired.media && after.get('mediaUrl', '') == ticket.desired.mediaUrl;
     }
     match /marketplace_posts/{postId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/marketplace_posts/$(postId)) || published(resource.data) || socialOwner(resource.data, false));
       allow list: if isApproved() && published(resource.data);
       allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('marketplace_posts', postId) && emptySocialAttachments(request.resource.data) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, false, true)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'listings', 'marketplace_posts/'+postId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, true) && socialQuota('marketplace_posts/'+postId, true) && uploadTicketIntegrity() && socialAttachmentChangeAllowed('marketplace_posts', postId));
-      allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, false) || isManager()));
+      allow update: if mediaParentMayCreate('marketplace_posts', postId) && databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, true) && socialQuota('marketplace_posts/'+postId, true) && uploadTicketIntegrity() && socialAttachmentChangeAllowed('marketplace_posts', postId));
+      allow delete: if false; // Secure removal uses the authenticated backend.
     }
     match /discussion_feed/{postId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/discussion_feed/$(postId)) || published(resource.data) || socialOwner(resource.data, false));
       allow list: if isApproved() && published(resource.data);
       allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('discussion_feed', postId) && emptySocialAttachments(request.resource.data) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, false, false)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'posts', 'discussion_feed/'+postId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, false) && socialQuota('discussion_feed/'+postId, false) && uploadTicketIntegrity() && socialAttachmentChangeAllowed('discussion_feed', postId));
-      allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, false) || isManager()));
+      allow update: if mediaParentMayCreate('discussion_feed', postId) && databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(false, false) && socialQuota('discussion_feed/'+postId, false) && uploadTicketIntegrity() && socialAttachmentChangeAllowed('discussion_feed', postId));
+      allow delete: if false; // Secure removal uses the authenticated backend.
     }
     function unallocatedOrder(orderId) {
       return !exists(/databases/$(database)/documents/work_orders/$(orderId)) ||
@@ -336,7 +342,7 @@ service cloud.firestore {
     }
 
     // A revision replaces only the original crew member's resolution, retaining prior text.
-    function validResolutionRevision() {
+    function validResolutionRevision(orderId) {
       let i = resource.data.resolutionCommentIndex;
       let before = resource.data.comments[i];
       let after = request.resource.data.comments[i];
@@ -348,6 +354,7 @@ service cloud.firestore {
         before.get('authorId', '') == request.auth.uid &&
         after.diff(before).affectedKeys().hasOnly(['text', 'photoUrl', 'editedAt', 'revisions']) &&
         after.text == request.resource.data.resolutionNote &&
+        (after.get('photoUrl', '') == before.get('photoUrl', '') || authorizedOrderCommentPhoto(orderId, after.get('photoUrl', ''))) &&
         request.resource.data.comments.size() == resource.data.comments.size() &&
         request.resource.data.comments.removeAll([after]) == resource.data.comments.removeAll([before]) &&
         after.revisions == before.get('revisions', []).concat([{
@@ -355,7 +362,7 @@ service cloud.firestore {
           'timestamp': before.timestamp, 'editedAt': before.get('editedAt', '')
         }]);
     }
-    function validNewResolution() {
+    function validNewResolution(orderId) {
       let before = resource.data.comments;
       let comments = request.resource.data.comments;
       let i = comments.size() - 1;
@@ -364,6 +371,7 @@ service cloud.firestore {
         added.id is string && added.id.size() > 0 && added.id.size() <= 200 &&
         added.authorId == request.auth.uid && added.author == currentProfile().name &&
         added.role == 'Maintenance Crew' && added.kind == 'resolution' &&
+        authorizedOrderCommentPhoto(orderId, added.get('photoUrl', '')) &&
         added.text == request.resource.data.resolutionNote &&
         request.resource.data.resolutionCommentId == added.id && request.resource.data.resolutionCommentIndex == i &&
         request.resource.data.resolutionAuthorId == request.auth.uid;
@@ -408,7 +416,28 @@ service cloud.firestore {
            after.comments[after.resolutionCommentIndex] == before.comments[before.resolutionCommentIndex]));
     }
 
-    function validWorkOrderTransition() {
+    function orderAttachmentsAllowed(orderId) {
+      let before = resource.data;
+      let after = request.resource.data;
+      return !after.diff(before).affectedKeys().hasAny(['photos', 'photoUrl']) ||
+        (after.get('photos', []) == [] && after.get('photoUrl', '') == '') ||
+        authorizedOrderAttachments(orderId, before, after);
+    }
+    function authorizedOrderAttachments(id, before, after) {
+      let ticket = recordAttachmentTicket('work_orders', id);
+      return validAttachmentTicket(ticket, 'work_orders', id, before) &&
+        after.get('photos', []) == ticket.desired.photos && after.get('photoUrl', '') == ticket.desired.photoUrl;
+    }
+    function authorizedOrderCommentPhoto(id, photo) {
+      return photo == '' || photo == resource.data.get('photoUrl', '') ||
+        photo in resource.data.get('photos', []) || orderCommentTicketMatches(id, photo);
+    }
+    function orderCommentTicketMatches(id, photo) {
+      let ticket = recordAttachmentTicket('work_orders', id);
+      return validAttachmentTicket(ticket, 'work_orders', id, resource.data) && photo == ticket.desired.commentPhoto;
+    }
+
+    function validWorkOrderTransition(orderId) {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let protected = ['status', 'completedAt', 'completedBy', 'retentionVersion', 'resolutionNote', 'resolutionCommentId', 'resolutionCommentIndex', 'resolutionAuthorId', 'comments', 'resolutionCommentDeletions', 'lastResolutionCommentDeletedAt'];
       return (!changed.hasAny(protected)) || (isManager() && validResolutionCommentDeletion()) ||
@@ -422,12 +451,13 @@ service cloud.firestore {
               request.resource.data.comments[request.resource.data.comments.size() - 1].role == 'Maintenance Crew' &&
               request.resource.data.comments[request.resource.data.comments.size() - 1].text is string &&
               request.resource.data.comments[request.resource.data.comments.size() - 1].text.size() > 0 &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].text.size() <= 10000))) ||
+              request.resource.data.comments[request.resource.data.comments.size() - 1].text.size() <= 10000 &&
+              authorizedOrderCommentPhoto(orderId, request.resource.data.comments[request.resource.data.comments.size() - 1].get('photoUrl', ''))))) ||
           (resource.data.status != 'Done' && request.resource.data.status == 'Done' &&
             request.resource.data.completedAt == request.time && request.resource.data.retentionVersion == 1 &&
             request.resource.data.completedBy == currentProfile().name &&
             request.resource.data.resolutionNote is string && request.resource.data.resolutionNote.size() <= 10000 && request.resource.data.resolutionNote.matches('(?s).*[^\\s].*') &&
-            (validNewResolution() || validResolutionRevision())) ||
+            (validNewResolution(orderId) || validResolutionRevision(orderId))) ||
           (resource.data.status == 'Done' && request.resource.data.status == 'In Progress' &&
             !request.resource.data.keys().hasAny(['completedAt', 'completedBy', 'retentionVersion', 'resolutionNote']) && request.resource.data.comments == resource.data.comments && validReopenedResolution())
         ));
@@ -442,15 +472,14 @@ service cloud.firestore {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/work_orders/$(orderId)) ||
         resource.data.userId == request.auth.uid || (published(resource.data) && isCrewOrManager()));
       allow list: if isApproved() && published(resource.data) && (isCrewOrManager() || resource.data.userId == request.auth.uid);
-      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('work_orders', orderId) && (mediaDraft(request.resource.data) || validPublishedOrder(orderId)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'workorders', 'work_orders/'+orderId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() &&
+      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('work_orders', orderId) && request.resource.data.get('photos', []) == [] && request.resource.data.get('photoUrl', '') == '' && (mediaDraft(request.resource.data) || validPublishedOrder(orderId)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'workorders', 'work_orders/'+orderId) && uploadTicketIntegrity());
+      allow update: if mediaParentMayCreate('work_orders', orderId) && databaseCleanupWriteAllowed() && (isApproved() &&
         ((resource.data.get('storageDraft', false) == true && resource.data.userId == request.auth.uid && validPublishedOrder(orderId)) ||
          (published(resource.data) && published(request.resource.data) &&
           (isCrewOrManager() || resource.data.userId == request.auth.uid) &&
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'code', 'ticketNumber', 'createdAt', 'storageDraft', 'storageDraftExpiresAt']) &&
-          validWorkOrderTransition())) && orderQuota('work_orders/'+orderId) && uploadTicketIntegrity());
-      allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (isManager() ||
-        (currentProfile().role == 'resident' && resource.data.userId == request.auth.uid && resource.data.get('status', '') != 'Done')));
+          validWorkOrderTransition(orderId))) && orderQuota('work_orders/'+orderId) && uploadTicketIntegrity() && orderAttachmentsAllowed(orderId));
+      allow delete: if false; // Secure removal uses the authenticated backend.
     }
 
 function pdfBudgetEnforced() {
@@ -809,6 +838,7 @@ match /newsletters/{newsletterId} {
         data.buyerName == profile.get('name', 'Resident') && data.sellerName == seller.get('name', 'Resident') &&
         data.buyerAvatar == profile.get('avatarUrl', profile.get('avatar_url', '')) &&
         data.sellerAvatar == seller.get('avatarUrl', seller.get('avatar_url', '')) &&
+        data.get('itemMediaUrl', '') == (listing.get('media', []).size() > 0 ? listing.media[0].get('url', '') : listing.get('mediaUrl', '')) &&
         data.itemTitle == listing.get('title', '') && data.itemPrice == string(listing.get('price', 'FREE')) &&
         data.unreadForSeller == true && data.unreadForBuyer == false && marketMessage([], data, false, profile);
     }

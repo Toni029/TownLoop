@@ -49,12 +49,14 @@ async function issue(db, uid, data, { now = Date.now() } = {}) {
   const id = reservationId(uid, input.path), quotaRef = db.doc(`safety_limits/${uid}`), parentRef = db.doc(`${input.metadata.collection}/${input.metadata.recordId}`), freshGeneration = randomUUID();
   return db.runTransaction(async tx => {
     await assertReferenceWritesAllowed(tx, db);
-    const [user, parent, quota, revocation, object] = await Promise.all([
+    const [user, parent, quota, revocation, object, recordFence] = await Promise.all([
       tx.get(db.doc(`users/${uid}`)), tx.get(parentRef), tx.get(quotaRef), tx.get(db.doc(`account_access_revocations/${uid}`)),
       tx.get(objectStateRef(db,input.path)),
+      tx.get(db.doc(`media_deletion_tombstones/${input.metadata.collection}/records/${input.metadata.recordId}`)),
     ]);
     if (revocation.exists) fail('permission-denied');
     authorizeParent(uid, user.data(), parent.data(), input, now);
+    if (recordFence.exists) fail('failed-precondition');
     assertObjectWritable(object);
     const old = quota.data() || {}, uploads = old.uploads || {}, existing = uploads[id];
     if (existing && ms(existing.expiresAt) > now && (existing.metadata.collection !== input.metadata.collection || existing.metadata.recordId !== input.metadata.recordId)) fail('failed-precondition');

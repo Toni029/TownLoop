@@ -1,3 +1,4 @@
+import { removeRecord } from "../media/removeRecord";
 import {authorizeReferences} from '../media/authorizeReferences';
 import {runBudgetedTransaction} from "../../../src/security/abuseBudget";
 import {refreshBadge} from '../notifications/device';
@@ -94,6 +95,7 @@ export async function changeSocial(
 ) {
   return runSocial(`${kind}:${id}`, async () => {
     const user = await approvedUser();
+    if (action === "delete") return removeRecord(collectionFor(kind), id);
     await mutateSocial(db, String(user.id), collectionFor(kind), id, action, payload);
   });
 }

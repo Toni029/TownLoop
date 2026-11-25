@@ -226,3 +226,13 @@ test('completed acknowledgement removes only its receipt and duplicate events ca
  await finalized(h.db,object(h.data(),ticket.reservationId),{bucket:BUCKET});assert.equal(h.records.get('discussion_feed/post').mediaUploadTickets[ticket.reservationId],undefined);
  await assert.rejects(h.call(),/already-exists/);assert.equal(h.records.get('safety_limits/resident').activity.media.windowCount,2);
 });
+
+test('a record removal in progress denies new upload reservations without freezing other records', async () => {
+  const h=fixture();
+  h.records.set('media_deletion_tombstones/discussion_feed/records/post',{secureRemovalJob:'fixture'});
+  await assert.rejects(h.call(),/failed-precondition/);
+  h.records.set('discussion_feed/second',{userId:'resident',storageDraft:false});
+  assert.ok((await h.call('resident',h.data({
+    path:'feed/second.jpg',metadata:{...h.data().metadata,recordId:'second'},
+  }))).reservationId);
+});

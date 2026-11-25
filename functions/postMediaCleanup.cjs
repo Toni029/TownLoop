@@ -21,11 +21,11 @@ function scanReferenceData(data){
  function strings(v){if(typeof v==='string'){if(v.includes('cc-livingcommunity-app.firebasestorage.app')&&!references({text:v}).paths.length)ambiguous=true;}else if(Array.isArray(v))v.forEach(strings);else if(v&&typeof v==='object'&&typeof v.toMillis!=='function')Object.values(v).forEach(strings);}
  strings(content);return{paths:refs.paths,ambiguous};
 }
-async function sharedReferenceState(name,{databases,listPage,maxDocuments=2500}){
+async function sharedReferenceState(name,{databases,listPage,maxDocuments=2500,excludeDefaultPath}){
  let seen=0,ambiguous=false;const deadline=Date.now()+20000;
  for(const db of databases){
   const pager=listPage(db);
-  async function visit(collection){let token='';do{const page=await pager(collection,token,25);for(const path of page.paths){if(++seen>maxDocuments||Date.now()>deadline)throw Error('reference_inventory_incomplete');const ref=db.doc(path),snap=await ref.get();if(snap.exists){const refs=scanReferenceData(snap.data());if(refs.paths.includes(name))return true;ambiguous=ambiguous||refs.ambiguous;}const children=await ref.listCollections();if(children.length>50)throw Error('reference_inventory_incomplete');for(const child of children)if(await visit(child.path))return true;}token=page.next;}while(token);return false;}
+  async function visit(collection){let token='';do{const page=await pager(collection,token,25);for(const path of page.paths){if(++seen>maxDocuments||Date.now()>deadline)throw Error('reference_inventory_incomplete');const ref=db.doc(path),snap=await ref.get();if(snap.exists&&!(db.databaseId==='(default)'&&path===excludeDefaultPath)){const refs=scanReferenceData(snap.data());if(refs.paths.includes(name))return true;ambiguous=ambiguous||refs.ambiguous;}const children=await ref.listCollections();if(children.length>50)throw Error('reference_inventory_incomplete');for(const child of children)if(await visit(child.path))return true;}token=page.next;}while(token);return false;}
   const roots=await db.listCollections();if(roots.length>100)throw Error('reference_inventory_incomplete');
   for(const root of roots){if(['safety_limits','media_cleanup_jobs','media_deletion_tombstones','media_cleanup_cursors','deletion_policies','database_cleanup_jobs','database_cleanup_control','database_cleanup_fences','database_cleanup_audit','database_cleanup_policies'].includes(root.id))continue;if(await visit(root.path))return{shared:true,ambiguous};}
  }return{shared:false,ambiguous};
