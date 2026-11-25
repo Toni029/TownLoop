@@ -144,18 +144,67 @@ test('an existing resumable upload cannot finalize while secure removal inventor
  assert.equal((await bucket.file(name).exists())[0],false);
 });
 
-test('a marketplace preview still requires disposition before revoking its listing token',async()=>{
- const ref=db.doc('marketplace_posts/preview-listing');
+test('secure listing deletion retires its verified thumbnail and revokes the old link without removing the chat',async()=>{
+ const bucket=getStorage(app).bucket();
  const name='marketplace/preview-listing.jpg';
- const privateChat=db.doc('marketplace_chats/existing-preview');
- await ref.set({userId:author,mediaUrl:name});
- await privateChat.set({itemId:ref.id,itemMediaUrl:name,messages:[{text:'Existing private reply'}]});
+ const file=bucket.file(name),token=randomUUID();
+ const ref=db.doc('marketplace_posts/preview-listing');
+ const privateChat=db.doc('marketplace_chats/mkt_preview-listing_remove-vip');
+ const messages=[{senderId:vip,text:'Existing private reply',attachmentUrl:'gs://private.example/independent.jpg'}];
+ await ref.set({userId:author,storageDraft:false,mediaUrl:name});
+ await privateChat.set({itemId:ref.id,sellerId:author,buyerId:vip,participantIds:[author,vip],itemMediaUrl:name,messages});
+ await file.save(Buffer.from('disposable thumbnail'),{resumable:false,metadata:{contentType:'image/jpeg',metadata:{
+  firebaseStorageDownloadTokens:token,uploadedBy:author,recordId:ref.id,collection:'marketplace_posts',securityVersion:'1',
+ }}});
+ const link=new URL('http://'+process.env.FIREBASE_STORAGE_EMULATOR_HOST+'/v0/b/'+bucket.name+'/o/'+encodeURIComponent(name));
+ link.search=new URLSearchParams({alt:'media',token}).toString();
+ assert.equal((await fetch(link)).status,200);
+ await db.doc('deletion_policies/media').set({
+  ownerApproved:true,approvalReference:'fixture',trustedUploadsAfter:new Date(Date.now()-86400000),
+  storageRulesSha256:require('./deletionMediaProvenance.json').storageRulesSha256,
+  collections:{marketplace_posts:{action:'delete_linked_media_on_parent_deletion',reason:'fixture'}},
+ });
  const {removalStorage}=require('./secureRecordRemovalStorage.cjs');
- const deps=removalStorage(db,{file:()=>assert.fail('a referenced object must not be mutated')},{
+ // The Storage emulator keeps tokens separately from custom metadata. Bridge
+ // only the PATCH transport, retaining the worker's normal verification.
+ let removed=false;
+ const adapter={getFiles:options=>bucket.getFiles(options),file:()=>{
+  return {
+   name,
+   getMetadata:async()=>{
+    const [metadata]=await file.getMetadata();
+    if(removed)delete metadata.metadata.firebaseStorageDownloadTokens;
+    return [metadata];
+   },
+   setMetadata:async(_patch,condition)=>{
+    assert.equal((await privateChat.get()).get('itemMediaUrl'),'');
+    const [current]=await file.getMetadata();
+    assert.equal(condition.ifGenerationMatch,current.generation);
+    assert.equal(condition.ifMetagenerationMatch,current.metageneration);
+    const revoke=new URL(link);
+    revoke.search=new URLSearchParams({delete_token:token}).toString();
+    assert.equal((await fetch(revoke,{method:'POST',headers:{Authorization:'Bearer owner'}})).status,200);
+    removed=true;
+   },
+  };
+ }};
+ const deps=removalStorage(db,adapter,{
   databases:[db],
   listPage:source=>async path=>({paths:(await source.collection(path).get()).docs.map(doc=>doc.ref.path),next:''}),
  });
- await assert.rejects(deps.revoke({name},ref),{code:'failed-precondition'});
- assert.equal((await ref.get()).exists,true);
- assert.deepEqual((await privateChat.get()).get('messages'),[{text:'Existing private reply'}]);
+ const remove=()=>removeRecord(db,{collection:'marketplace_posts',id:ref.id,uid:author},{
+  ...deps,getIdentity:uid=>getAuth(app).getUser(uid),
+ });
+ const report=db.doc('moderation_reports/held-thumbnail');
+ await report.set({collection:'marketplace_chats',id:privateChat.id,status:'open'});
+ await assert.rejects(remove(),{code:'failed-precondition'});
+ assert.equal((await privateChat.get()).get('itemMediaUrl'),name);
+ assert.equal((await fetch(link)).status,200);
+ await report.delete();
+ assert.deepEqual(await remove(),{status:'removed'});
+ assert.equal((await ref.get()).exists,false);
+ assert.equal((await privateChat.get()).get('itemMediaUrl'),'');
+ assert.deepEqual((await privateChat.get()).get('messages'),messages);
+ assert.equal((await fetch(link)).status,403);
+ assert.equal((await file.exists())[0],true);
 });

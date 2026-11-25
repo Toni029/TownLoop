@@ -82,3 +82,15 @@ test('safety submission and review cannot create evidence holds or copy review/c
   ]) await assert.rejects(handler(request(data)), error => error.code === 'failed-precondition' && /maintenance/.test(error.message));
   assert.deepEqual([...h.records], before);
 });
+
+test('release gate diagnostic: the existing Inbox writer does not consult a pending object fence', async () => {
+  const h = fixture();
+  const { conversationId } = await h.call('a', { op: 'create', type: 'private', recipientIds: ['b'] });
+  const { createHash } = require('node:crypto');
+  const path = 'marketplace/disposable.jpg';
+  const key = createHash('sha256').update(path).digest('hex');
+  h.records.set('media_deletion_tombstones/objects/paths/' + key, { state: 'fenced' });
+  const body = 'gs://cc-livingcommunity-app.firebasestorage.app/' + path;
+  await h.call('a', { op: 'send', conversationId, messageId: 'fence-diagnostic', body });
+  assert.equal(h.records.get('inbox_conversations/' + conversationId + '/messages/fence-diagnostic').body, body);
+});

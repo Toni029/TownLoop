@@ -187,6 +187,10 @@ test('Marketplace write guards retain global, category and individual record fen
  await f.seed('database_cleanup_control/active',{referenceWritesBlocked:false,collections:['marketplace_chats']});
  await assert.rejects(create(),denied);
  await f.seed('database_cleanup_control/active',{referenceWritesBlocked:false,collections:['work_orders']});
+ await f.seed('marketplace_posts/guarded',{storageDraft:false,userId:'seller',title:'Synthetic chair',price:'FREE',
+   databaseCleanupLock:{blocked:true}});
+ await assert.rejects(create(),denied);
+ await f.listing('guarded','seller');
  assert.equal(await create(),id);
 
  await f.seed('database_cleanup_fences/marketplace_chats/records/'+id,{jobId:'synthetic-hold'});

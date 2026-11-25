@@ -21,4 +21,47 @@ async function retireListingPreviews(db,recordId,{allowExisting=false}={}){
  }
  throw Error('listing_preview_retirement_retry_required');
 }
-module.exports={retireListingPreviews};
+// Clear only an authoritative listing thumbnail while the listing is fenced.
+// The ordinary delete trigger will mark the listing deleted after commit.
+async function retireFencedListingThumbnail(db,parent,name){
+ const {canonicalPath}=require('./databaseCleanupStorage.cjs');
+ const {marketplaceBinding}=require('./databaseCleanupMarketplace.cjs');
+ const {protectedRecord}=require('./databaseCleanup.cjs');
+ const readView=tx=>({doc:path=>({get:()=>tx.get(db.doc(path))})});
+ const hold=()=>Object.assign(new Error('listing_preview_ownership_unverified'),{code:'failed-precondition'});
+ let cursor;
+ for(let page=0;page<20;page++){
+  let query=db.collection('marketplace_chats').where('itemId','==',parent.id).orderBy('__name__').limit(100);
+  if(cursor)query=query.startAfter(cursor);
+  const rows=await query.get();
+  for(const row of rows.docs){
+   if(canonicalPath(row.get('itemMediaUrl'))!==name)continue;
+   await db.runTransaction(async tx=>{
+    const [listing,chat,fence,control]=await Promise.all([
+     tx.get(parent),tx.get(row.ref),
+     tx.get(db.doc('media_deletion_tombstones/marketplace_posts/records/'+parent.id)),
+     tx.get(db.doc('database_cleanup_control/active')),
+    ]);
+    if(!chat.exists||canonicalPath(chat.get('itemMediaUrl'))!==name)return;
+    const id=fence.get('secureRemovalJob'),marker=listing.get('databaseCleanupLock');
+    if(control.get('referenceWritesBlocked')===true||!listing.exists||
+      typeof id!=='string'||marker?.blocked!==true||marker.jobId!=='cleanup_'+id.slice(0,40))throw hold();
+    const job=await tx.get(db.doc('media_cleanup_jobs/'+id));
+    if(job.get('status')!=='pending'||job.get('leaseUntil')<=Date.now()||
+      job.get('collection')!=='marketplace_posts'||job.get('recordId')!==parent.id)throw hold();
+    const preview=listing.get('media')?.[0]?.url||listing.get('mediaUrl');
+    if(canonicalPath(preview)!==name||protectedRecord(chat.data(),Date.now())||protectedRecord(listing.data(),Date.now()))throw hold();
+    const binding=await marketplaceBinding(readView(tx),row.id,chat.data());
+    if(binding.listingCollection!=='marketplace_posts'||binding.listingId!==parent.id)throw hold();
+    const reports=(collection,id)=>tx.get(db.collection('moderation_reports').where('collection','==',collection).where('id','==',id).limit(1));
+    const [chatReports,listingReports]=await Promise.all([reports('marketplace_chats',row.id),reports('marketplace_posts',parent.id)]);
+    if(!chatReports.empty||!listingReports.empty)throw hold();
+    tx.update(row.ref,{itemMediaUrl:''});
+   });
+  }
+  if(rows.size<100)return;
+  cursor=rows.docs.at(-1);
+ }
+ throw hold();
+}
+module.exports={retireListingPreviews,retireFencedListingThumbnail};

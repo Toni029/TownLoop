@@ -832,6 +832,7 @@ match /newsletters/{newsletterId} {
         chatId == 'mkt_' + data.itemId.lower().replace('[^a-zA-Z0-9_-]', '_') + '_' + request.auth.uid.lower().replace('[^a-zA-Z0-9_-]', '_') &&
         data.buyerId == request.auth.uid && data.sellerId != data.buyerId && !userBlocked(data.sellerId, data.buyerId) &&
         data.sellerId == listing.get('userId', listing.get('authorId', '')) &&
+        listing.get('databaseCleanupLock', {}).get('blocked', false) != true &&
         !listing.get('sold', false) && !listing.get('claimed', false) &&
         seller.approved == true && seller.role in ['resident', 'admin', 'vip', 'crew'] &&
         data.participantIds == [data.sellerId, data.buyerId] &&
