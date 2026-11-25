@@ -105,10 +105,25 @@ service cloud.firestore {
     function profileIdentityUnchanged() {
       return request.resource.data.get('id', '') == resource.data.get('id', '') && request.resource.data.get('email', '') == resource.data.get('email', '');
     }
+    // The native picker writes an inline image. Google sign-in may supply its
+    // own profile photo. Neither form makes a reference to TownLoop Storage.
+    function validNewProfileAvatar(value) {
+      return value is string && value.size() <= 700000 &&
+        (value == '' || value.matches('data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}') ||
+          (value == request.auth.token.get('picture', '') &&
+            value.matches('https://lh[0-9]+[.]googleusercontent[.]com/[A-Za-z0-9_./=+~-]+')));
+    }
+    function profileAvatarsAllowed(data, before) {
+      return (data.get('avatarUrl', '') == before.get('avatarUrl', '') ||
+          validNewProfileAvatar(data.get('avatarUrl', ''))) &&
+        (data.get('avatar_url', '') == before.get('avatar_url', '') ||
+          validNewProfileAvatar(data.get('avatar_url', '')));
+    }
     match /users/{userId} {
       allow get: if isOwner(userId) || isManager();
       allow list: if isManager();
       allow create: if databaseCleanupWriteAllowed() && (isOwner(userId) &&
+        profileAvatarsAllowed(request.resource.data, {}) &&
         request.resource.data.keys().hasOnly(['id', 'name', 'email', 'role', 'approved', 'createdAt',
           'address', 'phone', 'avatarUrl', 'avatar_url', 'emergencyContactName', 'emergencyContactPhone',
           'emergencyContactAddress', 'emergencyContact', 'emergency_contact', 'termsVersion', 'termsAcceptedAt']) &&
@@ -120,6 +135,7 @@ service cloud.firestore {
       allow update: if databaseCleanupWriteAllowed() && (!exists(/databases/$(database)/documents/account_access_revocations/$(userId)) &&
         resource.data.get('deletionPending', false) == false &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deletionPending']) && profileIdentityUnchanged() &&
+        profileAvatarsAllowed(request.resource.data, resource.data) &&
         ((isManager() && canonicalRole(request.resource.data.role) && request.resource.data.approved is bool &&
           (userId != request.auth.uid || request.resource.data.role == resource.data.role) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'role', 'approved', 'phone',

@@ -1,14 +1,15 @@
 const { assertReferenceWritesAllowed } = require('./referenceWriteBarrier.cjs');
 // Shared by the trusted projection trigger and the offline migration planner.
 const ROLES = new Set(['resident', 'crew', 'vip', 'admin']);
-function directoryProjection(uid, profile) {
+function directoryProjection(uid, profile, previousAvatar) {
   if (!profile || profile.approved !== true || profile.deletionPending === true || !ROLES.has(profile.role)) return null;
   const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
   const avatar = text(profile.avatarUrl || profile.avatar_url, 700000);
+  const allowed = /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}|https:\/\/lh[0-9]+[.]googleusercontent[.]com\/[A-Za-z0-9_./=+~-]+)$/.test(avatar);
   return {
     uid,
     name: text(profile.name || profile.displayName, 200) || 'Resident',
-    avatarUrl: /^(https:\/\/|data:image\/(jpeg|png|webp);base64,)/.test(avatar) ? avatar : '',
+    avatarUrl: allowed || avatar === previousAvatar ? avatar : '',
     role: profile.role,
     approved: true,
   };
@@ -20,7 +21,8 @@ async function syncDirectoryProfile(db, uid) {
     await assertReferenceWritesAllowed(transaction, db);
     const source = await transaction.get(db.doc(`users/${uid}`));
     const target = db.doc(`resident_directory/${uid}`);
-    const projection = directoryProjection(uid, source.exists ? source.data() : null);
+    const existing = await transaction.get(target);
+    const projection = directoryProjection(uid, source.exists ? source.data() : null, existing.data()?.avatarUrl);
     if (projection) transaction.set(target, projection); // replace removes legacy sensitive fields
     else transaction.delete(target);
   });

@@ -38,7 +38,7 @@ test('barrier prevents Inbox new references, historical copies and queued avatar
   await h.call('a', { op: 'send', conversationId, messageId: 'after', body: media });
   await syncDirectoryProfile(h.db, 'a');
   assert.equal(h.records.get(`inbox_conversations/${conversationId}/messages/after`).body, media);
-  assert.equal(h.records.get('resident_directory/a').avatarUrl, media);
+  assert.equal(h.records.get('resident_directory/a').avatarUrl, '');
 });
 test('an optimistic transaction begun before barrier acquisition conflicts and retries into the blocked state', async () => {
   // Small MVCC model: concurrent commits invalidate the transaction read version.

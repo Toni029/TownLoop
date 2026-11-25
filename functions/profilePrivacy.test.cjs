@@ -2,18 +2,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { directoryProjection, syncDirectoryProfile } = require('./profilePrivacyPolicy.cjs');
 const { planDirectoryMigration } = require('./tools/planResidentDirectory.cjs');
-const sensitive = { role: 'resident', approved: true, name: 'Ada', avatar_url: 'https://example.test/a.png', email: 'private@example.test', phone: 'private', address: 'private', dateOfBirth: 'private', emergencyContact: { name: 'private' }, profileUpdateRequest: { previous: { phone: 'private' } }, isAdmin: true };
+const sensitive = { role: 'resident', approved: true, name: 'Ada', avatar_url: 'https://lh3.googleusercontent.com/a/synthetic', email: 'private@example.test', phone: 'private', address: 'private', dateOfBirth: 'private', emergencyContact: { name: 'private' }, profileUpdateRequest: { previous: { phone: 'private' } }, isAdmin: true };
 test('projection uses a fixed safe field allowlist and does not trust privilege aliases', () => {
-  assert.deepEqual(directoryProjection('u1', sensitive), { uid: 'u1', name: 'Ada', avatarUrl: 'https://example.test/a.png', role: 'resident', approved: true });
+  assert.deepEqual(directoryProjection('u1', sensitive), { uid: 'u1', name: 'Ada', avatarUrl: 'https://lh3.googleusercontent.com/a/synthetic', role: 'resident', approved: true });
   for (const role of ['staff', 'master admin', 'Admin', '', undefined]) assert.equal(directoryProjection('u1', { ...sensitive, role }), null);
   for (const approved of [false, undefined, 'true', 1]) assert.equal(directoryProjection('u1', { ...sensitive, approved }), null);
   assert.equal(directoryProjection('u1', null), null);
+});
+test('the trusted projection cannot introduce a new reference to a historical Storage attachment', () => {
+  const historical = 'https://firebasestorage.googleapis.com/v0/b/cc-livingcommunity-app.firebasestorage.app/o/feed%2Fhistorical.jpg';
+  const profile = { ...sensitive, avatarUrl: historical };
+  assert.equal(directoryProjection('u1', profile).avatarUrl, '');
+  assert.equal(directoryProjection('u1', profile, historical).avatarUrl, historical);
 });
 test('trusted sync reads current source transactionally and replaces rather than merges', async () => {
   let current = sensitive;
   const writes = [];
   const db = { doc: path => path, runTransaction: async action => action({
-    get: async path => { if (path === 'database_cleanup_control/active') return { data: () => undefined }; assert.equal(path, 'users/u1'); return { exists: !!current, data: () => current }; },
+    get: async path => { if (path === 'database_cleanup_control/active' || path === 'resident_directory/u1') return { data: () => undefined }; assert.equal(path, 'users/u1'); return { exists: !!current, data: () => current }; },
     set: (...args) => writes.push(['set', ...args]), delete: (...args) => writes.push(['delete', ...args]),
   }) };
   await syncDirectoryProfile(db, 'u1');

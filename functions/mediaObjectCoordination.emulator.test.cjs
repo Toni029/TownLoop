@@ -5,6 +5,7 @@ for(const key of ['FIRESTORE_EMULATOR_HOST','FIREBASE_STORAGE_EMULATOR_HOST','FI
  assert.match(process.env[key]||'',/^127\.0\.0\.1:\d+$/,'A disposable loopback emulator is required');
 }
 const project='demo-townloop-object-media';
+const {randomUUID}=require('node:crypto');
 const {initializeApp,deleteApp}=require('firebase-admin/app');
 const {getFirestore}=require('firebase-admin/firestore');
 const {getStorage}=require('firebase-admin/storage');
@@ -83,12 +84,16 @@ test('uncertain outcomes keep the exact object fenced through retries and replac
  await assert.rejects(grant(path),{reason:'object_fenced'});
 });
 
-async function clientWrite(path,fields){
- const response=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=synthetic',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:'uploader@example.test',password:'synthetic-only-password',returnSecureToken:true})});
+async function clientRequest(path,{fields,writes,email='uploader@example.test',mask=[],method='PATCH'}={}){
+ const response=await fetch('http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST+'/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=synthetic',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email,password:'synthetic-only-password',returnSecureToken:true})});
  const session=await response.json();assert(session.idToken);
- const url='http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+project+'/databases/(default)/documents/'+path;
- return fetch(url,{method:'PATCH',headers:{Authorization:'Bearer '+session.idToken,'Content-Type':'application/json'},body:JSON.stringify({fields})});
+ const suffix=path.startsWith(':')?path:'/'+path;
+ const url=new URL('http://'+process.env.FIRESTORE_EMULATOR_HOST+'/v1/projects/'+project+'/databases/(default)/documents'+suffix);
+ for(const field of mask)url.searchParams.append('updateMask.fieldPaths',field);
+ return fetch(url,{method,headers:{Authorization:'Bearer '+session.idToken,'Content-Type':'application/json'},...(writes?{body:JSON.stringify({writes})}:fields?{body:JSON.stringify({fields})}:{})});
 }
+
+const clientWrite=(path,fields,email,mask)=>clientRequest(path,{fields,email,mask});
 
 test('the object state cannot be authorized or edited through client Rules',async()=>{
  const ref=objectStateRef(db,'marketplace/unauthorized.jpg');
@@ -97,7 +102,7 @@ test('the object state cannot be authorized or edited through client Rules',asyn
  assert.equal((await ref.get()).exists,false);
 });
 
-test('the live rules still allow a profile to introduce a media reference after a claim',async()=>{
+test('a resident cannot create a new profile reference to a fenced attachment',async()=>{
  const {canonicalPath}=require('./databaseCleanupStorage.cjs');
  const {BUCKET}=require('./recordMediaOwnership.cjs');
  const ref=db.doc('users/uploader');
@@ -114,11 +119,108 @@ test('the live rules still allow a profile to introduce a media reference after 
    id:{stringValue:original.id},approved:{booleanValue:original.approved},
    role:{stringValue:original.role},avatarUrl:{stringValue:avatarUrl},
   });
-  assert.equal(written.status,200);
-  assert.equal((await ref.get()).get('avatarUrl'),avatarUrl);
+  assert.equal(written.status,403);
+  assert.equal((await ref.get()).get('avatarUrl'),original.avatarUrl);
   assert.equal((await objectStateRef(db,path).get()).get('state'),'fenced');
  }
  await ref.set(original);
+});
+
+test('inline profile photos and unrelated edits to historical profiles still work',async()=>{
+ const ref=db.doc('users/uploader');
+ const original=(await ref.get()).data();
+ const inline='data:image/jpeg;base64,/9j/2Q==';
+ const historical='gs://cc-livingcommunity-app.firebasestorage.app/feed/old.jpg';
+ const save=async(avatar,name)=>clientWrite(ref.path,{
+  id:{stringValue:original.id},approved:{booleanValue:original.approved},
+  role:{stringValue:original.role},avatarUrl:{stringValue:avatar},name:{stringValue:name},
+ });
+ assert.equal((await save(inline,'Synthetic resident')).status,200);
+ await ref.set({...original,avatarUrl:historical});
+ assert.equal((await save(historical,'Renamed synthetic resident')).status,200);
+ assert.equal((await ref.get()).get('avatarUrl'),historical);
+ assert.equal((await save(inline,'Renamed synthetic resident')).status,200);
+ await ref.set(original);
+});
+
+test('the photo supplied by the signed-in identity remains supported',async()=>{
+ const uid='provider-avatar';
+ const email=uid+'@example.test';
+ const photoURL='https://lh3.googleusercontent.com/a/synthetic=s96-c';
+ await getAuth(app).createUser({uid,email,password:'synthetic-only-password',photoURL});
+ const ref=db.doc('users/'+uid);
+ await ref.set({id:uid,approved:true,role:'resident'});
+ const save=avatar=>clientWrite(ref.path,{avatar_url:{stringValue:avatar}},email,['avatar_url']);
+ assert.equal((await save(photoURL)).status,200);
+ assert.equal((await save('https://lh3.googleusercontent.com/a/another-image')).status,403);
+ assert.equal((await ref.get()).get('avatar_url'),photoURL);
+});
+
+test('the profile guard alone still allows an ordinary post edit with a fenced attachment',async()=>{
+ const parent=db.doc('discussion_feed/independent-post');
+ await parent.set({userId:'uploader',storageDraft:false,media:[]});
+ const file=bucket.file('feed/post-edit-reference.jpg');
+ await file.save(Buffer.from('synthetic attachment'));
+ const [metadata]=await file.getMetadata();
+ await claim(target(file.name,{generation:String(metadata.generation),metageneration:String(metadata.metageneration)}));
+ const reference='gs://cc-livingcommunity-app.firebasestorage.app/'+file.name;
+ const config=db.doc('security_controls/abuse_limits');
+ await config.set({enforceWrites:true});
+ const base='projects/'+project+'/databases/(default)/documents/';
+ try {
+  const update=await clientRequest(':commit',{method:'POST',writes:[
+   {update:{name:base+'safety_limits/uploader',fields:{
+    activityScope:{stringValue:'edits'},
+    activity:{mapValue:{fields:{edits:{mapValue:{fields:{
+     target:{stringValue:parent.path},windowCount:{integerValue:'1'},
+     dayCount:{integerValue:'1'},bytesDay:{integerValue:'0'},
+    }}}}}},
+   }},updateMask:{fieldPaths:['activityScope','activity.edits']},updateTransforms:
+    ['windowAt','dayAt','lastAt'].map(field=>({fieldPath:'activity.edits.'+field,setToServerValue:'REQUEST_TIME'}))},
+   {update:{name:base+parent.path,fields:{mediaUrl:{stringValue:reference}}},
+    updateMask:{fieldPaths:['mediaUrl']}},
+  ]});
+  assert.equal(update.status,200,await update.text());
+  assert.equal((await parent.get()).get('mediaUrl'),reference);
+ }finally{await config.delete();}
+});
+
+test('Work Order read and delete permissions remain unchanged',async()=>{
+ for(const role of ['resident','crew','vip']){
+  const uid='order-'+role;
+  await getAuth(app).createUser({uid,email:uid+'@example.test',password:'synthetic-only-password'});
+  await db.doc('users/'+uid).set({id:uid,approved:true,role});
+ }
+ const ref=db.doc('work_orders/authorization-check');
+ await ref.set({userId:'uploader',storageDraft:false,status:'Done'});
+ const request=(email,method)=>clientRequest(ref.path,{email,method});
+ assert.equal((await request('uploader@example.test','GET')).status,200);
+ assert.equal((await request('order-resident@example.test','GET')).status,403);
+ assert.equal((await request('order-crew@example.test','GET')).status,200);
+ assert.equal((await request('order-crew@example.test','DELETE')).status,403);
+ assert.equal((await request('uploader@example.test','DELETE')).status,403);
+ assert.ok([200,204].includes((await request('order-vip@example.test','DELETE')).status));
+ assert.equal((await ref.get()).exists,false);
+});
+
+test('retaining formerly attached bytes preserves a historical download link after its parent is gone',async()=>{
+ const content='disposable attachment';
+ const uploadToken=randomUUID();
+ const parent=db.doc('discussion_feed/token-check');
+ const file=bucket.file('feed/token-check.jpg');
+ await parent.set({userId:'uploader',storageDraft:false});
+ await file.save(Buffer.from(content),{resumable:false,metadata:{contentType:'image/jpeg',metadata:{
+  securityVersion:'1',collection:'discussion_feed',recordId:parent.id,uploadedBy:'uploader',firebaseStorageDownloadTokens:uploadToken,
+ }}});
+ const url=new URL('http://'+process.env.FIREBASE_STORAGE_EMULATOR_HOST+'/v0/b/'+bucket.name+'/o/'+encodeURIComponent(file.name));
+ url.searchParams.set('alt','media');
+ await parent.delete();
+ const unauthorized=await fetch(url);
+ assert.ok([401,403].includes(unauthorized.status));
+ url.searchParams.set('token',uploadToken);
+ const retained=await fetch(url);
+ assert.equal(retained.status,200);
+ assert.equal(await retained.text(),content);
 });
 
 const {handleDeletedPost,deletedPostJob}=require('./postMediaCleanup.cjs');
