@@ -76,6 +76,20 @@ exports.reviewSafetyReport = onCall(options, async request => {
   const { reportId, action, note = '' } = request.data || {};
   if (!id(reportId) || !['dismiss', 'resolve', 'remove_content'].includes(action) || typeof note !== 'string' || note.length > 1000)
     throw new HttpsError('invalid-argument', 'Choose a valid moderation action.');
+  if(action==='remove_content'){
+    const report=(await db.doc('moderation_reports/'+reportId).get()).data();
+    if(!report)throw new HttpsError('not-found','Report unavailable.');
+    if(['post','listing'].includes(report.kind)){
+      try {
+        const {verifiedRemovalDependencies}=require('./secureRecordRemovalRuntime.cjs');
+        const {moderateParentRemoval}=require('./secureRecordRemoval.cjs');
+        return await moderateParentRemoval(db,{uid,reportId,note},await verifiedRemovalDependencies(db));
+      }catch(error){
+        const code=['permission-denied','not-found','failed-precondition','aborted','unavailable'].includes(error.code)?error.code:'unavailable';
+        throw new HttpsError(code,'Secure removal was not confirmed. The report remains available for review.');
+      }
+    }
+  }
   await db.runTransaction(async tx => {
     await assertReferenceWritesAllowed(tx, db);
     const ref = db.doc(`moderation_reports/${reportId}`);
@@ -86,15 +100,16 @@ exports.reviewSafetyReport = onCall(options, async request => {
     if (report.status !== 'open') return;
     await checkMediaReferences(tx,db,{reviewNote:note});
     if (action === 'remove_content') {
-      if (!['post', 'listing', 'comment'].includes(report.kind) || !['discussion_feed', 'marketplace_posts', 'posts', 'marketItems'].includes(report.collection))
+      if (report.kind!=='comment' || !['discussion_feed', 'marketplace_posts', 'posts', 'marketItems'].includes(report.collection))
         throw new HttpsError('failed-precondition', 'User reports need office account review; no account is automatically removed.');
       const parent = db.doc(`${report.collection}/${report.id}`), content = await tx.get(parent);
       if (content.exists) {
-        if (report.kind === 'comment') {
-          const comments = content.data().comments || [];
-          if (comments.filter(c => String(c.id) === report.commentId).length !== 1) throw new HttpsError('failed-precondition', 'Comment changed. Review it again.');
-          tx.update(parent, { comments: comments.filter(c => String(c.id) !== report.commentId), updatedAt: FieldValue.serverTimestamp() });
-        } else tx.delete(parent); // matching retryable media cleanup trigger handles attachments
+        const comments = content.data().comments || [];
+        const selected=comments.filter(c=>String(c.id)===report.commentId);
+        if(selected.length!==1)throw new HttpsError('failed-precondition','Comment changed. Review it again.');
+        const {paths,unknown}=require('./databaseCleanupStorage.cjs').references(selected[0]);
+        if(paths.length||unknown.length)throw new HttpsError('failed-precondition','This comment has media that requires review.');
+        tx.update(parent,{comments:comments.filter(c=>String(c.id)!==report.commentId),updatedAt:FieldValue.serverTimestamp()});
       }
     }
     tx.update(ref, { status: action === 'dismiss' ? 'dismissed' : 'resolved', action, reviewNote: note,

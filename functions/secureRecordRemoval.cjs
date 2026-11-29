@@ -6,7 +6,7 @@ const {FieldValue}=require('firebase-admin/firestore');
 const {freeze,version}=require('./cleanupParentLock.cjs');
 const {objectStateRef,claimObjectDeletion}=require('./mediaObjectCoordination.cjs');
 const {assertReferenceWritesAllowed}=require('./referenceWriteBarrier.cjs');
-const {FOLDERS}=require('./postMediaCleanup.cjs');
+const {FOLDERS}=require('./mediaCleanupPolicy.cjs');
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const leaseMs=120_000;
 const deny=code=>{throw Object.assign(new Error(code),{code});};
@@ -18,37 +18,52 @@ function canRemove(profile, parent, collection, uid) {
   return ['resident','crew'].includes(profile.role)&&(parent.userId??parent.authorId)===uid;
 }
 
-async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke}) {
+async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke,retentionEligible,moderation}) {
   if(!Object.hasOwn(FOLDERS,collection)||typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))deny('invalid-argument');
-  if(typeof uid!=='string'||!uid||uid.includes('/'))deny('unauthenticated');
-  const identity=await getIdentity(uid).catch(error=>{
-    if(error.code==='auth/user-not-found')return null;
-    throw error;
-  });
-  if(!identity||identity.disabled||identity.uid!==uid)deny('permission-denied');
+  if(!retentionEligible){
+    if(typeof uid!=='string'||!uid||uid.includes('/'))deny('unauthenticated');
+    const identity=await getIdentity(uid).catch(error=>{
+      if(error.code==='auth/user-not-found')return null;
+      throw error;
+    });
+    if(!identity||identity.disabled||identity.uid!==uid)deny('permission-denied');
+  }else if(collection!=='work_orders'||moderation)deny('invalid-argument');
   const target=db.doc(collection+'/'+id);
   const lock=db.doc('media_deletion_tombstones/'+collection+'/records/'+id);
   const jobId=hash('secure-record-access-removal:'+target.path);
   const job=db.doc('media_cleanup_jobs/'+jobId);
   const storageLockId='cleanup_'+jobId.slice(0,40);
-  const authRef=db.doc('users/'+uid);
-  const revocation=db.doc('account_access_revocations/'+uid);
-  const reports=db.collection('moderation_reports').where('collection','==',collection).where('id','==',id).limit(1);
+  const authRef=retentionEligible?null:db.doc('users/'+uid);
+  const revocation=retentionEligible?null:db.doc('account_access_revocations/'+uid);
+  const reports=db.collection('moderation_reports').where('collection','==',collection).where('id','==',id).limit(2);
   const lease=randomUUID();
 
   async function load(tx, previousLease) {
     await assertReferenceWritesAllowed(tx,db);
-    const [previous,parent,profile,revoked,evidence]=await Promise.all([
-      tx.get(job),tx.get(target),tx.get(authRef),tx.get(revocation),tx.get(reports),
+    const [previous,parent,profile,revoked,evidence,control]=await Promise.all([
+      tx.get(job),tx.get(target),authRef?tx.get(authRef):null,
+      revocation?tx.get(revocation):null,tx.get(reports),tx.get(db.doc('database_cleanup_control/active')),
     ]);
     const saved=previous.data(), record=parent.data();
-    if(revoked.exists||!canRemove(profile.data(),record||saved?.owner||{},collection,uid))deny('permission-denied');
+    if(control.get('accountDeletionOwner')||control.get('collections')?.includes(collection))deny('failed-precondition');
+    if(!retentionEligible&&(revoked.exists||!canRemove(profile.data(),record||saved?.owner||{},collection,uid)))
+      deny('permission-denied');
+    if(moderation&&!['admin','vip'].includes(profile.get('role')))deny('permission-denied');
     if(saved?.status==='removed'){
       if(parent.exists)deny('failed-precondition');
+      if(moderation&&saved.reviewReportId!==moderation.reportId)deny('failed-precondition');
       return {saved};
     }
     if(!parent.exists)deny('not-found');
-    if(!evidence.empty||protectedRecord(record,Date.now()))deny('failed-precondition');
+    if(retentionEligible&&!retentionEligible(record))deny('failed-precondition');
+    if(protectedRecord(record,Date.now()))deny('failed-precondition');
+    if(saved&&(saved.reviewReportId??null)!==(moderation?.reportId??null))deny('failed-precondition');
+    if(moderation){
+      const report=evidence.docs?.length===1?evidence.docs[0]:null;
+      if(report?.id!==moderation.reportId||report.get('status')!=='open'||
+         !['post','listing'].includes(report.get('kind'))||protectedRecord(report.data(),Date.now()))deny('failed-precondition');
+      await require('./mediaObjectCoordination.cjs').assertReferencedObjectsWritable(tx,db,{reviewNote:moderation.note});
+    }else if(!evidence.empty)deny('failed-precondition');
     if(previousLease&&(saved?.lease!==previousLease||saved.leaseUntil<Date.now()))deny('aborted');
     if(saved?.recordVersion&&version(parent)!==saved.recordVersion)deny('failed-precondition');
     if(previousLease&&(record.databaseCleanupLock?.jobId!==storageLockId||record.databaseCleanupLock.blocked!==true))deny('failed-precondition');
@@ -69,6 +84,7 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
       kind:'secure_record_access_removal',collection,recordId:id,status:'pending',lease,
       leaseUntil:Date.now()+leaseMs,recordVersion,
       owner:{userId:data.userId??data.authorId??'',status:data.status??''},
+      reviewReportId:moderation?.reportId??null,
     },{merge:true});
     return state;
   });
@@ -100,7 +116,15 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
       }
     }
     await db.runTransaction(async tx=>{
-      await load(tx,lease);
+      const {parent}=await load(tx,lease);
+      if(moderation){
+        const report=db.doc('moderation_reports/'+moderation.reportId);
+        const record=parent.data();
+        delete record.databaseCleanupLock;
+        tx.create(report.collection('evidence').doc('removed_parent'),record);
+        tx.update(report,{status:'resolved',action:'remove_content',reviewNote:moderation.note,
+          reviewedBy:uid,reviewedAt:FieldValue.serverTimestamp()});
+      }
       tx.delete(target);
       tx.update(job,{status:'removed',lease:null,leaseUntil:0,completedAt:new Date()});
     });
@@ -120,4 +144,13 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
   }
 }
 
-module.exports={removeRecord};
+async function moderateParentRemoval(db,{uid,reportId,note},deps){
+  const report=await db.doc('moderation_reports/'+reportId).get();
+  if(!report.exists)deny('not-found');
+  const data=report.data();
+  if(!['post','listing'].includes(data.kind)||
+     !['discussion_feed','marketplace_posts','posts','marketItems'].includes(data.collection))deny('failed-precondition');
+  await removeRecord(db,{collection:data.collection,id:data.id,uid},{...deps,moderation:{reportId,note}});
+  return {reviewed:true};
+}
+module.exports={removeRecord,moderateParentRemoval};

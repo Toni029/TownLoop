@@ -1,8 +1,8 @@
 'use strict';
 
 const {references,canonicalPath}=require('./databaseCleanupStorage.cjs');
-const {FOLDERS,sharedReferenceState}=require('./postMediaCleanup.cjs');
-const {trustedMedia}=require('./mediaCleanupPolicy.cjs');
+const {sharedReferenceState}=require('./postMediaCleanup.cjs');
+const {FOLDERS,trustedMedia}=require('./mediaCleanupPolicy.cjs');
 const {revokeVerifiedToken}=require('./mediaTokenRevocation.cjs');
 const {retireFencedListingThumbnail}=require('./marketplaceListingRetirement.cjs');
 

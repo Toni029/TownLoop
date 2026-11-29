@@ -67,7 +67,9 @@ test('safety submission and review cannot create evidence holds or copy review/c
   const h = fixture(), handlers = {};
   // Load the real handlers with isolated service dependencies; no Auth or cloud calls.
   class HttpsError extends Error { constructor(code, message) { super(message); this.code = code; } }
-  const dependencies = name => name === 'firebase-functions/v2/https' ? { onCall: (_, handler) => handler, HttpsError }
+  const dependencies = name => name === './secureRecordRemovalRuntime.cjs' ? {
+    verifiedRemovalDependencies:async()=>{throw Object.assign(new Error('disabled fixture'),{code:'failed-precondition'});},
+  } : name === 'firebase-functions/v2/https' ? { onCall: (_, handler) => handler, HttpsError }
     : name === 'firebase-admin/auth' ? { getAuth: () => ({ verifyIdToken: async () => ({ uid: 'admin' }) }) }
     : name === 'firebase-admin/firestore' ? { getFirestore: () => h.db, FieldValue: { serverTimestamp: () => 1 } } : require(name);
   new Function('require', 'exports', require('node:fs').readFileSync(require('node:path').join(__dirname, 'safety.cjs'), 'utf8'))(dependencies, handlers);
@@ -92,14 +94,14 @@ test('safety submission and review cannot create evidence holds or copy review/c
   ]) await assert.rejects(handler(request(data)),error=>error.code==='failed-precondition'&&/link to media/.test(error.message));
   assert.equal(h.records.get('moderation_reports/report').status,'open');
 
-  // The rollout remains blocked until production moderation can retire the
-  // parent without bypassing verified token revocation.
+  // Incompatibility leaves the report and its parent available instead of
+  // falling back to a direct Admin SDK delete.
   const parent='discussion_feed/target';
-  const authMediaPath='feed/synthetic-reported.jpg';
-  h.records.set(parent,{authorId:'a',mediaUrl:authMediaPath});
-  const revoked=await handlers.reviewSafetyReport(request({reportId:'report',action:'remove_content'}));
-  assert.equal(revoked.reviewed,true);
-  assert.equal(h.records.has(parent),false);
+  h.records.set(parent,{authorId:'a',mediaUrl:'feed/synthetic-reported.jpg'});
+  await assert.rejects(handlers.reviewSafetyReport(request({reportId:'report',action:'remove_content'})),
+    error=>error.code==='failed-precondition'&&/not confirmed/.test(error.message));
+  assert.equal(h.records.has(parent),true);
+  assert.equal(h.records.get('moderation_reports/report').status,'open');
 
 });
 

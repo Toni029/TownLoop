@@ -237,7 +237,7 @@ service cloud.firestore {
       allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, false) && socialQuota('posts/'+postId, false) && uploadTicketIntegrity() &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['media', 'mediaUrl']) ||
           emptySocialAttachments(request.resource.data)));
-      allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, true) || isManager()));
+      allow delete: if false; // Secure removal uses the authenticated backend.
     }
     match /marketItems/{itemId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/marketItems/$(itemId)) || published(resource.data) || resource.data.get('userId', '') == request.auth.uid);
@@ -246,7 +246,7 @@ service cloud.firestore {
       allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, true) && socialQuota('marketItems/'+itemId, true) && uploadTicketIntegrity() &&
         (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['media', 'mediaUrl']) ||
           emptySocialAttachments(request.resource.data)));
-      allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, true) || isManager()));
+      allow delete: if false; // Secure removal uses the authenticated backend.
     }
     function emptySocialAttachments(data) {
       return data.get('media', []) == [] && data.get('mediaUrl', '') == '';

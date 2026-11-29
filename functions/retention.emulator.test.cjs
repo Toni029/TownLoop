@@ -15,6 +15,7 @@ test('hourly Work Order retention preserves held and reported tickets and the 30
   const order = id => db.collection('work_orders').doc(id);
   const now = Date.now();
   const old = { status: 'Done', retentionVersion: 1, completedAt: Timestamp.fromMillis(now - RETENTION_MS) };
+  const deps={inventory:async()=>[],revoke:()=>assert.fail('fixture has no media')};
   try {
     await Promise.all([
       order('legal').set({ ...old, legalHold: true }),
@@ -25,13 +26,13 @@ test('hourly Work Order retention preserves held and reported tickets and the 30
       db.doc('moderation_reports/review').set({ collection: 'work_orders', id: 'reported' }),
       db.doc('database_cleanup_control/active').set({ collections: ['work_orders'] }),
     ]);
-    assert.equal(await deleteIfExpired(db, order('eligible'), now), false);
+    assert.equal(await deleteIfExpired(db, order('eligible'), now, deps), false);
     await db.doc('database_cleanup_control/active').set({ collections: [] });
     for (const id of ['legal', 'evidence', 'reported', 'young']) {
-      assert.equal(await deleteIfExpired(db, order(id), now), false);
+      assert.equal(await deleteIfExpired(db, order(id), now, deps), false);
       assert.equal((await order(id).get()).exists, true);
     }
-    assert.equal(await deleteIfExpired(db, order('eligible'), now), true);
+    assert.equal(await deleteIfExpired(db, order('eligible'), now, deps), true);
     assert.equal((await order('eligible').get()).exists, false);
   } finally {
     await deleteApp(app);

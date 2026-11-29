@@ -16,16 +16,20 @@ function eligible(data, now) {
     data.completedAt.toMillis() <= now - RETENTION_MS &&
     !protectedOrder(data, now);
 }
-async function deleteIfExpired(db, reference, now) {
-  return db.runTransaction(async tx => {
-    const current = await tx.get(reference);
-    if (!current.exists || !eligible(current.data(), now)) return false;
-    const control = (await tx.get(db.doc('database_cleanup_control/active'))).data();
-    if (control?.accountDeletionOwner || control?.referenceWritesBlocked === true || control?.collections?.includes('work_orders')) return false;
-    const reports = await tx.get(db.collection('moderation_reports').where('collection', '==', 'work_orders').where('id', '==', reference.id).limit(1));
-    if (!reports.empty) return false;
-    tx.delete(reference);
-    return true;
-  });
+async function deleteIfExpired(db, reference, now, dependencies) {
+  if(reference.path!=='work_orders/'+reference.id)throw new Error('invalid_retention_target');
+  const snapshot=await reference.get();
+  if(!snapshot.exists||!eligible(snapshot.data(),now))return false;
+  if(!dependencies)throw new Error('secure_retention_dependencies_required');
+  try{
+    const {removeRecord}=require('./secureRecordRemoval.cjs');
+    const result=await removeRecord(db,{collection:'work_orders',id:reference.id},{
+      ...dependencies,retentionEligible:record=>eligible(record,now),
+    });
+    return result.status==='removed';
+  }catch(error){
+    if(['failed-precondition','not-found','aborted'].includes(error.code))return false;
+    throw error;
+  }
 }
 module.exports = { RETENTION_MS, eligible, deleteIfExpired };
