@@ -9,11 +9,17 @@ const {isObjectFencePath,objectStateRef,reserveObjectGrant}=require('./mediaObje
 const BUCKET='cc-livingcommunity-app.firebasestorage.app';
 const COLLECTIONS=['marketplace_posts','discussion_feed','work_orders'];
 const fail=(code)=>{throw Object.assign(Error(code),{code});};
+function validMediaItem(item){
+ return !!item && ['image','video'].includes(item.type) && typeof item.url==='string' &&
+  Object.keys(item).every(key=>['type','url','name'].includes(key)) &&
+  (item.name===undefined || (typeof item.name==='string' && item.name.length<=512 &&
+    !/cc-livingcommunity-app[.]firebasestorage[.]app|(feed|marketplace|work_orders)\//i.test(item.name)));
+}
 async function authorizeReferences(db,bucket,uid,input){
  const {collection,recordId}=input||{};
  if(db.databaseId!=='(default)'||bucket.name!==BUCKET||!COLLECTIONS.includes(collection)||typeof recordId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(recordId))fail('invalid-argument');
  const order=collection==='work_orders',media=input.media??[],photos=input.photos??[],photo=input.photo??'';
- if(!Array.isArray(media)||!Array.isArray(photos)||media.length>100||photos.length>100||typeof photo!=='string'||photos.some(x=>typeof x!=='string')||media.some(x=>!x||!['image','video'].includes(x.type)||typeof x.url!=='string'||Object.keys(x).some(k=>!['type','url','name'].includes(k))))fail('invalid-argument');
+ if(!Array.isArray(media)||!Array.isArray(photos)||media.length>100||photos.length>100||typeof photo!=='string'||photos.some(x=>typeof x!=='string')||!media.every(validMediaItem))fail('invalid-argument');
  if(order&&media.length||!order&&(photos.length||photo))fail('invalid-argument');
  const desired={media:media.map(m=>({type:m.type,url:m.url,...(typeof m.name==='string'?{name:m.name}:{})})),mediaUrl:media[0]?.url||'',photos:[...photos],photoUrl:photos[0]||'',commentPhoto:photo};
  const urls=[...new Set(order?[...photos,photo].filter(Boolean):media.map(m=>m.url))];if(urls.some(x=>x.length>4000))fail('invalid-argument');
@@ -41,7 +47,39 @@ async function authorizeReferences(db,bucket,uid,input){
  });return{authorized:true};
 }
 async function authorizeAuthenticated(db,bucket,identity,request){const uid=request.auth?.uid,claims=request.auth?.token;if(!uid||claims?.firebase?.sign_in_provider==='anonymous'||(!Number.isFinite(claims?.auth_time)||claims.auth_time<=0||claims.auth_time*1000>Date.now()+30000))fail('unauthenticated');const user=await identity(uid);if(!user||user.disabled||user.uid!==uid||claims.auth_time*1000<Date.parse(user.tokensValidAfterTime||'1970-01-01'))fail('unauthenticated');return authorizeReferences(db,bucket,uid,request.data);}
-async function verifyOwnershipRules(){
- const app=getApp(),token=await app.options.credential.getAccessToken();const read=async name=>{const r=await fetch('https://firebaserules.googleapis.com/v1/'+name,{headers:{Authorization:'Bearer '+token.access_token},signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('ownership_rules_unavailable');return r.json();};const storageRelease=await read('projects/cc-livingcommunity-app/releases/firebase.storage/'+BUCKET),storageRules=await read(storageRelease.rulesetName);const policy=(await require('firebase-admin/firestore').getFirestore().doc('deletion_policies/media').get()).data();if(storageRules.source?.files?.length!==1||createHash('sha256').update(storageRules.source.files[0].content).digest('hex')!==require('./deletionMediaProvenance.json').storageRulesSha256||policy?.trustedUploadsAfter?.toMillis?.()!==Date.parse(storageRelease.updateTime))throw Error('ownership_storage_rules_changed');const release=await read('projects/cc-livingcommunity-app/releases/cloud.firestore'),rules=await read(release.rulesetName);if(rules.source?.files?.length!==1)throw Error('ownership_rules_unavailable');if(createHash('sha256').update(rules.source.files[0].content).digest('hex')!==require('./recordMediaRulesPin.json').sha256)throw Error('ownership_rules_not_active');
+async function verifyOwnershipRules({secureRemoval=false}={}){
+ const app=getApp(),token=await app.options.credential.getAccessToken();
+ const read=async name=>{
+  const response=await fetch('https://firebaserules.googleapis.com/v1/'+name,{
+   headers:{Authorization:'Bearer '+token.access_token},signal:AbortSignal.timeout(15000),
+  });
+  if(!response.ok)throw Error('ownership_rules_unavailable');
+  return response.json();
+ };
+ async function liveRules(name){
+  const release=await read('projects/cc-livingcommunity-app/releases/'+name);
+  const rules=await read(release.rulesetName);
+  if(rules.source?.files?.length!==1)throw Error('ownership_rules_unavailable');
+  return {hash:createHash('sha256').update(rules.source.files[0].content).digest('hex'),updatedAt:release.updateTime};
+ }
+ const db=require('firebase-admin/firestore').getFirestore();
+ const [storage,firestore,media]=await Promise.all([
+  liveRules('firebase.storage/'+BUCKET),liveRules('cloud.firestore'),db.doc('deletion_policies/media').get(),
+ ]);
+ const mediaPolicy=media.data();
+ if(secureRemoval){
+  const [receipt,account]=await Promise.all([
+   db.doc('database_cleanup_policies/current').get(),db.doc('deletion_policies/account').get(),
+  ]);
+  if(!require('./deletionRulesCompatibility.cjs').secureRemovalRulesCompatible({
+   defaultHash:firestore.hash,storageHash:storage.hash,storageReleaseUpdatedAt:storage.updatedAt,
+   mediaPolicy,policy:account.data(),receipt:receipt.data(),
+  }))throw Error('secure_removal_rules_not_active');
+  return;
+ }
+ if(storage.hash!==require('./deletionMediaProvenance.json').storageRulesSha256||
+    mediaPolicy?.trustedUploadsAfter?.toMillis?.()!==Date.parse(storage.updatedAt))throw Error('ownership_storage_rules_changed');
+ if(firestore.hash!==require('./recordMediaRulesPin.json').sha256)throw Error('ownership_rules_not_active');
 }
+
 module.exports={authorizeReferences,authorizeAuthenticated,verifyOwnershipRules,BUCKET};

@@ -78,22 +78,43 @@ service cloud.firestore {
         proposal.keys().hasOnly(['status', 'changes', 'previous', 'requestedAt', 'requestedBy']) &&
         proposal.status == 'pending' && proposal.requestedBy == request.auth.uid &&
         proposal.requestedAt == request.time && proposal.previous is map && proposal.previous.keys().hasOnly(fields) &&
-        proposal.previous.get('phone', '') is string && proposal.previous.get('phone', '').size() <= 300 &&
-        proposal.previous.get('address', '') is string && proposal.previous.get('address', '').size() <= 300 &&
-        proposal.previous.get('dateOfBirth', '') is string && proposal.previous.get('dateOfBirth', '').size() <= 300 &&
-        proposal.previous.get('maritalStatus', '') is string && proposal.previous.get('maritalStatus', '').size() <= 300 &&
-        proposal.previous.get('emergencyContactName', '') is string && proposal.previous.get('emergencyContactName', '').size() <= 300 &&
-        proposal.previous.get('emergencyContactPhone', '') is string && proposal.previous.get('emergencyContactPhone', '').size() <= 300 &&
-        proposal.previous.get('emergencyContactAddress', '') is string && proposal.previous.get('emergencyContactAddress', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('phone', '')) && proposal.previous.get('phone', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('address', '')) && proposal.previous.get('address', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('dateOfBirth', '')) && proposal.previous.get('dateOfBirth', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('maritalStatus', '')) && proposal.previous.get('maritalStatus', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('emergencyContactName', '')) && proposal.previous.get('emergencyContactName', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('emergencyContactPhone', '')) && proposal.previous.get('emergencyContactPhone', '').size() <= 300 &&
+        directlyWritableText(proposal.previous.get('emergencyContactAddress', '')) && proposal.previous.get('emergencyContactAddress', '').size() <= 300 &&
         proposal.changes is map && proposal.changes.size() > 0 &&
         proposal.changes.keys().hasOnly(fields) &&
-        proposal.changes.get('phone', '') is string && proposal.changes.get('phone', '').size() <= 300 &&
-        proposal.changes.get('address', '') is string && proposal.changes.get('address', '').size() <= 300 &&
-        proposal.changes.get('dateOfBirth', '') is string && proposal.changes.get('dateOfBirth', '').size() <= 300 &&
-        proposal.changes.get('maritalStatus', '') is string && proposal.changes.get('maritalStatus', '').size() <= 300 &&
-        proposal.changes.get('emergencyContactName', '') is string && proposal.changes.get('emergencyContactName', '').size() <= 300 &&
-        proposal.changes.get('emergencyContactPhone', '') is string && proposal.changes.get('emergencyContactPhone', '').size() <= 300 &&
-        proposal.changes.get('emergencyContactAddress', '') is string && proposal.changes.get('emergencyContactAddress', '').size() <= 300;
+        directlyWritableText(proposal.changes.get('phone', '')) && proposal.changes.get('phone', '').size() <= 300 &&
+        directlyWritableText(proposal.changes.get('address', '')) && proposal.changes.get('address', '').size() <= 300 &&
+        directlyWritableText(proposal.changes.get('dateOfBirth', '')) && proposal.changes.get('dateOfBirth', '').size() <= 300 &&
+        directlyWritableText(proposal.changes.get('maritalStatus', '')) && proposal.changes.get('maritalStatus', '').size() <= 300 &&
+        directlyWritableText(proposal.changes.get('emergencyContactName', '')) && proposal.changes.get('emergencyContactName', '').size() <= 300 &&
+        directlyWritableText(proposal.changes.get('emergencyContactPhone', '')) && proposal.changes.get('emergencyContactPhone', '').size() <= 300 &&
+        directlyWritableText(proposal.changes.get('emergencyContactAddress', '')) && proposal.changes.get('emergencyContactAddress', '').size() <= 300;
+    }
+
+
+    function profileScalarFields(old, next) {
+      return changedText(old, next, 'name') && changedText(old, next, 'address') &&
+        changedText(old, next, 'phone') && changedText(old, next, 'dateOfBirth') &&
+        changedText(old, next, 'maritalStatus') && changedText(old, next, 'wing') &&
+        changedText(old, next, 'dietaryPreference') && changedText(old, next, 'dietary_preference') &&
+        changedText(old, next, 'emergencyContactName') && changedText(old, next, 'emergencyContactPhone') &&
+        changedText(old, next, 'emergencyContactAddress') && changedText(old, next, 'emergencyContact') &&
+        changedText(old, next, 'emergency_contact') && changedText(old, next, 'emergency_contact_phone') &&
+        changedText(old, next, 'emergency_contact_address') && changedText(old, next, 'date_of_birth') &&
+        changedText(old, next, 'marital_status');
+    }
+    function unchangedOrReviewedProfileRequest(old, next) {
+      let before = old.get('profileUpdateRequest', {});
+      let after = next.get('profileUpdateRequest', {});
+      return before == after || (before.get('status', '') == 'pending' &&
+        after.diff(before).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy']) &&
+        after.status in ['approved', 'rejected'] && after.reviewedAt == request.time &&
+        after.reviewedBy == request.auth.uid);
     }
 
     // Private profiles are never a resident directory. Projection is server-owned.
@@ -123,7 +144,8 @@ service cloud.firestore {
       allow get: if isOwner(userId) || isManager();
       allow list: if isManager();
       allow create: if databaseCleanupWriteAllowed() && (isOwner(userId) &&
-        profileAvatarsAllowed(request.resource.data, {}) &&
+        profileAvatarsAllowed(request.resource.data, {}) && profileScalarFields({}, request.resource.data) &&
+        (request.resource.data.get('createdAt', request.time) is timestamp || changedText({}, request.resource.data, 'createdAt')) &&
         request.resource.data.keys().hasOnly(['id', 'name', 'email', 'role', 'approved', 'createdAt',
           'address', 'phone', 'avatarUrl', 'avatar_url', 'emergencyContactName', 'emergencyContactPhone',
           'emergencyContactAddress', 'emergencyContact', 'emergency_contact', 'termsVersion', 'termsAcceptedAt']) &&
@@ -135,8 +157,8 @@ service cloud.firestore {
       allow update: if databaseCleanupWriteAllowed() && (!exists(/databases/$(database)/documents/account_access_revocations/$(userId)) &&
         resource.data.get('deletionPending', false) == false &&
         !request.resource.data.diff(resource.data).affectedKeys().hasAny(['deletionPending']) && profileIdentityUnchanged() &&
-        profileAvatarsAllowed(request.resource.data, resource.data) &&
-        ((isManager() && canonicalRole(request.resource.data.role) && request.resource.data.approved is bool &&
+        profileAvatarsAllowed(request.resource.data, resource.data) && profileScalarFields(resource.data, request.resource.data) &&
+        ((isManager() && unchangedOrReviewedProfileRequest(resource.data, request.resource.data) && canonicalRole(request.resource.data.role) && request.resource.data.approved is bool &&
           (userId != request.auth.uid || request.resource.data.role == resource.data.role) &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'role', 'approved', 'phone',
             'address', 'dateOfBirth', 'maritalStatus', 'avatarUrl', 'avatar_url', 'wing', 'dietaryPreference',
@@ -165,18 +187,33 @@ service cloud.firestore {
     function socialAvatar() {
       return currentProfile().get('avatarUrl', '') != '' ? currentProfile().avatarUrl : currentProfile().get('avatar_url', '');
     }
+    // Keep unchanged historical values. New client text must never be an
+    // alternate attachment field, regardless of the authorization branch.
+    function changedText(old, next, key) {
+      return next.get(key, '') == old.get(key, '') || directlyWritableText(next.get(key, ''));
+    }
+    function changedOptionalText(old, next, key) {
+      return next.get(key, null) == null || changedText(old, next, key);
+    }
+    function socialText(old, next) {
+      return changedText(old, next, 'title') && changedText(old, next, 'content') &&
+        changedText(old, next, 'description') && changedText(old, next, 'tag') &&
+        changedText(old, next, 'price') && changedText(old, next, 'timeAgo') &&
+        next.get('sold', false) is bool && next.get('claimed', false) is bool;
+    }
     function socialNew(data, legacy, market) {
       return data.keys().hasOnly(['storageDraft', 'userId', 'authorId', 'uid', 'createdAt',
         'title', 'author', 'authorAvatar', 'authorEmail', 'unit', 'media', 'mediaUrl', 'comments',
         'timeAgo', 'content', 'tag', 'likes', 'likedBy', 'description', 'price', 'sold', 'claimed']) &&
-        published(data) && socialOwner(data, legacy) &&
+        published(data) && socialOwner(data, legacy) && socialText({}, data) &&
         data.get('userId', request.auth.uid) == request.auth.uid &&
         data.get('authorId', request.auth.uid) == request.auth.uid && data.get('uid', request.auth.uid) == request.auth.uid &&
         data.createdAt == request.time &&
         data.title is string && data.title.size() > 0 && data.title.size() <= 1000 &&
         data.get(market ? 'description' : 'content', '') is string &&
         data.get(market ? 'description' : 'content', '').size() <= 20000 &&
-        data.author == currentProfile().get('name', 'Resident') && data.authorAvatar == socialAvatar() &&
+        data.author == currentProfile().get('name', 'Resident') && directlyWritableText(data.author) &&
+        data.authorAvatar == socialAvatar() && directlyWritableText(data.authorAvatar) &&
         data.get('authorEmail', '') == '' && data.get('unit', '') == 'TownLoop Resident' &&
         data.comments == [] && !data.keys().hasAny(['storageDraftExpiresAt']) &&
         (market ? (data.get('sold', false) == false && data.get('claimed', false) == false) :
@@ -202,10 +239,11 @@ service cloud.firestore {
         !before.hasAny([added]) &&
         added.keys().hasOnly(['id', 'authorId', 'author', 'authorAvatar', 'authorEmail', 'unit', 'text', 'timeAgo', 'replyToCommentId', 'replyToCommentIndex']) &&
         (!added.keys().hasAny(['replyToCommentId', 'replyToCommentIndex']) || allowReplies) && validDiscussionReply(old, added) &&
-        added.id is string && added.id.size() > 0 && added.id.size() <= 200 &&
+        directlyWritableText(added.id) && added.id.size() > 0 && added.id.size() <= 200 &&
         added.authorId == request.auth.uid && added.author == currentProfile().get('name', 'Resident') &&
-        added.authorAvatar == socialAvatar() && added.get('authorEmail', '') == '' &&
-        added.get('unit', '') == 'TownLoop Resident' && directlyWritableText(added.text) &&
+        added.authorAvatar == socialAvatar() && directlyWritableText(added.authorAvatar) &&
+        directlyWritableText(added.author) && added.get('authorEmail', '') == '' &&
+        added.get('unit', '') == 'TownLoop Resident' && directlyWritableText(added.get('timeAgo', '')) && directlyWritableText(added.text) &&
         added.text.size() > 0 && added.text.size() <= 10000 && added.text.matches('(?s).*[^\\s].*');
     }
     function socialLike(old, next) {
@@ -228,6 +266,7 @@ service cloud.firestore {
           ((socialComment(old, next, !market && !legacy)) || (!market && socialLike(old, next)) ||
            ((socialOwner(old, legacy) || isManager()) &&
             next.diff(old).affectedKeys().hasOnly(['title', 'content', 'description', 'tag', 'media', 'mediaUrl', 'price', 'sold', 'claimed', 'updatedAt']) &&
+            (next.get('updatedAt', request.time) == old.get('updatedAt', request.time) || next.updatedAt == request.time) && socialText(old, next) &&
             (market || !next.diff(old).affectedKeys().hasAny(['sold', 'claimed', 'price'])))));
     }
     match /posts/{postId} {
@@ -360,7 +399,7 @@ service cloud.firestore {
         before.id == resource.data.resolutionCommentId && after.id == before.id &&
         before.get('authorId', '') == request.auth.uid &&
         after.diff(before).affectedKeys().hasOnly(['text', 'photoUrl', 'editedAt', 'revisions']) &&
-        after.text == request.resource.data.resolutionNote &&
+        after.text == request.resource.data.resolutionNote && directlyWritableText(after.get('editedAt', '')) &&
         (after.get('photoUrl', '') == before.get('photoUrl', '') || authorizedOrderCommentPhoto(orderId, after.get('photoUrl', ''))) &&
         request.resource.data.comments.size() == resource.data.comments.size() &&
         request.resource.data.comments.removeAll([after]) == resource.data.comments.removeAll([before]) &&
@@ -375,7 +414,7 @@ service cloud.firestore {
       let i = comments.size() - 1;
       let added = comments[i];
       return comments == before.concat([added]) && !before.hasAny([added]) &&
-        added.id is string && added.id.size() > 0 && added.id.size() <= 200 &&
+        orderCommentShape(added) && added.kind == 'resolution' &&
         added.authorId == request.auth.uid && added.author == currentProfile().name &&
         added.role == 'Maintenance Crew' && added.kind == 'resolution' &&
         authorizedOrderCommentPhoto(orderId, added.get('photoUrl', '')) &&
@@ -414,7 +453,7 @@ service cloud.firestore {
         before.comments.hasAny([removed]) && after.comments == before.comments.removeAll([removed]) &&
         after.comments.size() == before.comments.size() - 1 &&
         audit == before.get('resolutionCommentDeletions', []).concat([entry]) &&
-        entry.keys().hasOnly(['comment', 'deletedBy', 'deletedAt']) && entry.deletedBy == request.auth.uid && entry.deletedAt is string &&
+        entry.keys().hasOnly(['comment', 'deletedBy', 'deletedAt']) && entry.deletedBy == request.auth.uid && directlyWritableText(entry.deletedAt) &&
         after.lastResolutionCommentDeletedAt == request.time && after.updatedAt == request.time &&
         ((oldId == '' || removed.id == oldId) ? !hasPointer :
           (after.resolutionCommentId == oldId && after.resolutionAuthorId == before.resolutionAuthorId &&
@@ -444,6 +483,41 @@ service cloud.firestore {
       return validAttachmentTicket(ticket, 'work_orders', id, resource.data) && photo == ticket.desired.commentPhoto;
     }
 
+    function orderCommentShape(note) {
+      return note.keys().hasOnly(['id', 'author', 'authorId', 'role', 'text', 'timestamp', 'photoUrl', 'kind']) &&
+        directlyWritableText(note.id) && note.id.size() > 0 && note.id.size() <= 200 &&
+        directlyWritableText(note.text) && note.text.size() > 0 && note.text.size() <= 10000 &&
+        directlyWritableText(note.timestamp) && directlyWritableText(note.author) && note.get('kind', 'note') in ['note', 'resolution'];
+    }
+
+    function orderRequestText(old, next) {
+      return changedText(old, next, 'title') && changedText(old, next, 'description') &&
+        changedText(old, next, 'category') && changedText(old, next, 'categoryEmoji');
+    }
+    function orderUpdateSchema(old, next) {
+      let changed = next.diff(old).affectedKeys();
+      return changed.hasOnly([
+        'title', 'description', 'category', 'categoryEmoji', 'photos', 'photoUrl', 'updatedAt',
+        'status', 'statusNote', 'completedAt', 'completedBy', 'retentionVersion',
+        'resolutionNote', 'resolutionCommentId', 'resolutionCommentIndex', 'resolutionAuthorId',
+        'comments', 'resolutionCommentDeletions', 'lastResolutionCommentDeletedAt'
+      ]) &&
+        (!changed.hasAny(['updatedAt']) || next.updatedAt == request.time) &&
+        (!changed.hasAny(['title', 'description', 'category', 'categoryEmoji']) || orderRequestText(old, next)) &&
+        (!changed.hasAny(['statusNote']) || directlyWritableText(next.statusNote)) &&
+        (!changed.hasAny(['resolutionNote']) || directlyWritableText(next.get('resolutionNote', '')));
+    }
+    function validCrewNote(orderId) {
+      let before = resource.data.comments;
+      let after = request.resource.data.comments;
+      let note = after[after.size() - 1];
+      return after == before.concat([note]) && !before.hasAny([note]) &&
+        note.author == currentProfile().name && note.authorId == request.auth.uid &&
+        note.role == 'Maintenance Crew' && orderCommentShape(note) &&
+        note.get('kind', 'note') == 'note' &&
+        authorizedOrderCommentPhoto(orderId, note.get('photoUrl', ''));
+    }
+
     function validWorkOrderTransition(orderId) {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let protected = ['status', 'completedAt', 'completedBy', 'retentionVersion', 'resolutionNote', 'resolutionCommentId', 'resolutionCommentIndex', 'resolutionAuthorId', 'comments', 'resolutionCommentDeletions', 'lastResolutionCommentDeletedAt'];
@@ -451,15 +525,7 @@ service cloud.firestore {
         (!changed.hasAny(['resolutionCommentDeletions', 'lastResolutionCommentDeletedAt']) && currentProfile().role == 'crew' && (
           (resource.data.status != 'Done' && request.resource.data.status in ['Queued', 'In Progress'] &&
             !changed.hasAny(['completedAt', 'completedBy', 'retentionVersion', 'resolutionNote', 'resolutionCommentId', 'resolutionCommentIndex', 'resolutionAuthorId']) &&
-            (!changed.hasAny(['comments']) || (request.resource.data.comments.size() == resource.data.comments.size() + 1 &&
-              request.resource.data.comments.removeAll([request.resource.data.comments[request.resource.data.comments.size() - 1]]) == resource.data.comments &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].author == currentProfile().name &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].authorId == request.auth.uid &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].role == 'Maintenance Crew' &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].text is string &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].text.size() > 0 &&
-              request.resource.data.comments[request.resource.data.comments.size() - 1].text.size() <= 10000 &&
-              authorizedOrderCommentPhoto(orderId, request.resource.data.comments[request.resource.data.comments.size() - 1].get('photoUrl', ''))))) ||
+            (!changed.hasAny(['comments']) || validCrewNote(orderId))) ||
           (resource.data.status != 'Done' && request.resource.data.status == 'Done' &&
             request.resource.data.completedAt == request.time && request.resource.data.retentionVersion == 1 &&
             request.resource.data.completedBy == currentProfile().name &&
@@ -473,7 +539,20 @@ service cloud.firestore {
     function validPublishedOrder(orderId) {
       return request.resource.data.userId == request.auth.uid && published(request.resource.data) && allocatedTicket(orderId) &&
         request.resource.data.status == 'Queued' &&
-        !request.resource.data.keys().hasAny(['storageDraftExpiresAt', 'completedAt', 'completedBy', 'retentionVersion', 'resolutionNote', 'resolutionCommentId', 'resolutionCommentIndex', 'resolutionAuthorId', 'resolutionCommentDeletions', 'lastResolutionCommentDeletedAt']);
+        request.resource.data.keys().hasOnly([
+          'userId', 'storageDraft', 'ticketNumber', 'code', 'createdAt', 'title', 'description',
+          'category', 'categoryEmoji', 'photos', 'photoUrl', 'unit', 'userName', 'userEmail',
+          'status', 'statusNote', 'placeInLine', 'aheadCount', 'comments', 'timeAgo',
+          'mediaUploadGeneration', 'mediaUploadTickets'
+        ]) && request.resource.data.createdAt == request.time &&
+        request.resource.data.get('comments', []) == [] &&
+        request.resource.data.get('placeInLine', 1) is int && request.resource.data.get('aheadCount', 0) is int &&
+        orderRequestText({}, request.resource.data) &&
+        directlyWritableText(request.resource.data.get('unit', '')) &&
+        directlyWritableText(request.resource.data.get('userName', '')) &&
+        directlyWritableText(request.resource.data.get('userEmail', '')) &&
+        directlyWritableText(request.resource.data.get('statusNote', '')) &&
+        directlyWritableText(request.resource.data.get('timeAgo', ''));
     }
     match /work_orders/{orderId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/work_orders/$(orderId)) ||
@@ -484,7 +563,7 @@ service cloud.firestore {
         ((resource.data.get('storageDraft', false) == true && resource.data.userId == request.auth.uid && validPublishedOrder(orderId)) ||
          (published(resource.data) && published(request.resource.data) &&
           (isCrewOrManager() || resource.data.userId == request.auth.uid) &&
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'code', 'ticketNumber', 'createdAt', 'storageDraft', 'storageDraftExpiresAt']) &&
+          orderUpdateSchema(resource.data, request.resource.data) &&
           validWorkOrderTransition(orderId))) && orderQuota('work_orders/'+orderId) && uploadTicketIntegrity() && orderAttachmentsAllowed(orderId));
       allow delete: if false; // Secure removal uses the authenticated backend.
     }
@@ -527,6 +606,17 @@ function pdfParentUpdate(editionId) {
      // Published metadata is immutable, including original PDF identity/dimensions.
      (old.get('uploadState', '') == 'published' && next == old) || next.get('uploadState','') == 'discarded');
 }
+function pdfChunkBytes(value) {
+  return value is string && value.size() <= 655388 &&
+    value.matches('(?:data:application/pdf;base64,)?[A-Za-z0-9+/]+={0,2}');
+}
+function legacyPdfChunkShape(chunk, chunkId) {
+  return chunk.keys().hasOnly(['index', 'data', 'sha256', 'totalChunks', 'totalSize', 'chunkSize', 'updatedAt']) &&
+    chunk.index is int && chunk.index >= 0 && string(chunk.index) == chunkId &&
+    chunk.totalChunks is int && chunk.index < chunk.totalChunks && chunk.totalSize is int &&
+    chunk.get('chunkSize', 0) is int && chunk.get('updatedAt', request.time) is timestamp &&
+    chunk.get('sha256', '').matches('(?:[a-f0-9]{64})?') && pdfChunkBytes(chunk.data);
+}
 function pdfChunkShape(chunk, chunkId, parent) {
   let prefix = 'data:application/pdf;base64,';
   let expected = (chunk.index < parent.totalChunks - 1 ? 655360 :
@@ -535,21 +625,35 @@ function pdfChunkShape(chunk, chunkId, parent) {
     chunk.index is int && chunk.index >= 0 && chunk.index < parent.totalChunks && string(chunk.index) == chunkId &&
     chunk.totalChunks == parent.totalChunks && chunk.totalSize == parent.totalSize &&
     chunk.sha256 is string && chunk.sha256.matches('[a-f0-9]{64}') &&
-    chunk.data is string && chunk.data.size() == expected &&
+    pdfChunkBytes(chunk.data) && chunk.data.size() == expected &&
     chunk.updatedAt == request.time;
 }
-function newsletterMediaAllowed(next, previous) {
-  return (next.get('pdfUrl', '') == previous.get('pdfUrl', '') || directlyWritableText(next.get('pdfUrl', ''))) &&
-    (next.get('fileUrl', '') == previous.get('fileUrl', '') || directlyWritableText(next.get('fileUrl', ''))) &&
-    (next.get('pageImages', []) == previous.get('pageImages', []) || next.get('pageImages', []) == []);
+function newsletterMetadataAllowed(old, next) {
+  return next.diff(old).affectedKeys().hasOnly([
+    'id', 'editionTitle', 'monthEdition', 'description', 'pdfUrl', 'fileUrl', 'fileName', 'fileType', 'fileSize',
+    'pageImages', 'uploadedAt', 'uploadedBy', 'lastExtractedAt', 'isCustomUpload', 'isRemoved', 'updatedAt',
+    'hasFirestoreBlob', 'totalChunks', 'totalSize', 'sourceBytes', 'uploadBudgetId', 'uploadState'
+  ]) &&
+    changedText(old, next, 'id') && changedText(old, next, 'editionTitle') &&
+    changedText(old, next, 'monthEdition') && changedText(old, next, 'description') &&
+    changedText(old, next, 'fileName') && changedText(old, next, 'fileType') &&
+    changedText(old, next, 'fileSize') && changedText(old, next, 'uploadedBy') &&
+    changedText(old, next, 'uploadBudgetId') && changedText(old, next, 'uploadState') &&
+    changedText(old, next, 'pdfUrl') && changedText(old, next, 'fileUrl') &&
+    (next.get('pageImages', []) == old.get('pageImages', []) || next.get('pageImages', []) == []) &&
+    next.get('uploadedAt', 0) is number && next.get('lastExtractedAt', 0) is number &&
+    next.get('isCustomUpload', false) is bool && next.get('isRemoved', false) is bool &&
+    next.get('hasFirestoreBlob', false) is bool && next.get('updatedAt', request.time) is timestamp &&
+    next.get('totalChunks', 0) is int && next.get('totalSize', 0) is int && next.get('sourceBytes', 0) is int;
 }
+
 match /newsletters/{newsletterId} {
   allow read: if isApproved();
   // current is the published pointer, not an upload parent. Keep its existing
   // bounded pointer checks separately; never allow a /current/chunks namespace.
-  allow create: if databaseCleanupWriteAllowed() && newsletterMediaAllowed(request.resource.data, {}) && (isManager() && (!pdfBudgetEnforced() ||
+  allow create: if databaseCleanupWriteAllowed() && newsletterMetadataAllowed({}, request.resource.data) && (isManager() && (!pdfBudgetEnforced() ||
     (newsletterId == 'current' ? request.resource.data.uploadState == 'published' : pdfParentCreate(newsletterId))));
-  allow update: if databaseCleanupWriteAllowed() && newsletterMediaAllowed(request.resource.data, resource.data) && (isManager() && (!pdfBudgetEnforced() ||
+  allow update: if databaseCleanupWriteAllowed() && newsletterMetadataAllowed(resource.data, request.resource.data) && (isManager() && (!pdfBudgetEnforced() ||
     (newsletterId == 'current' ? request.resource.data.uploadState == 'published' : pdfParentUpdate(newsletterId))));
   // No delete/recreate of active uploading parents. Uploaded/published retained
   // editions remain manageable through existing reviewed cleanup authorization.
@@ -557,13 +661,13 @@ match /newsletters/{newsletterId} {
     resource.data.get('uploadState', '') in ['uploaded', 'published', 'closed', 'discarded']));
   match /chunks/{chunkId} {
     allow read: if isApproved();
-    allow create: if databaseCleanupWriteAllowed() && (isManager() && (!pdfBudgetEnforced() ||
+    allow create: if databaseCleanupWriteAllowed() && (isManager() && ((!pdfBudgetEnforced() && legacyPdfChunkShape(request.resource.data, chunkId)) ||
       (newsletterId != 'current' &&
        get(/databases/$(database)/documents/newsletters/$(newsletterId)).data.uploadState == 'uploading' &&
        pdfTicket(get(/databases/$(database)/documents/newsletters/$(newsletterId)).data, newsletterId) &&
        pdfChunkShape(request.resource.data, chunkId, get(/databases/$(database)/documents/newsletters/$(newsletterId)).data))));
     // REST retries change only updatedAt; byte strings and receipt identity stay immutable.
-    allow update: if databaseCleanupWriteAllowed() && (isManager() && (!pdfBudgetEnforced() ||
+    allow update: if databaseCleanupWriteAllowed() && (isManager() && ((!pdfBudgetEnforced() && legacyPdfChunkShape(request.resource.data, chunkId)) ||
       (newsletterId != 'current' &&
        get(/databases/$(database)/documents/newsletters/$(newsletterId)).data.uploadState == 'uploading' &&
        pdfTicket(get(/databases/$(database)/documents/newsletters/$(newsletterId)).data, newsletterId) &&
@@ -590,10 +694,14 @@ match /newsletters/{newsletterId} {
           'attendees', 'attendeesCount', 'spotsLeft', 'updatedAt', 'rsvpMembers', 'rsvpChange'
         ]) && attendee.id == uid && attendee.get('userId', uid) == uid &&
         next.rsvpMembers.diff(members).affectedKeys().hasOnly([uid]) &&
-        next.rsvpMembers[uid] == joining &&
+        next.rsvpMembers[uid] == joining && change.keys().hasOnly(['going', 'attendee']) && joining is bool &&
+        next.updatedAt == request.time &&
         next.attendeesCount == after.size() &&
         (joining
           ? (members.get(uid, false) == false &&
+             attendee.keys().hasOnly(['id', 'userId', 'name', 'unit', 'email', 'role', 'rsvpdAt']) &&
+             directlyWritableText(attendee.get('unit', '')) && attendee.rsvpdAt is int &&
+             directlyWritableText(attendee.name) && directlyWritableText(attendee.email) &&
              attendee.name == currentProfile().name &&
              attendee.email == currentProfile().email &&
              attendee.role == currentProfile().role &&
@@ -605,10 +713,45 @@ match /newsletters/{newsletterId} {
           ? next.spotsLeft == old.spotsLeft + (joining ? -1 : 1)
           : next.get('spotsLeft', null) == old.get('spotsLeft', null));
     }
+    function eventMetadataFields() {
+      return ['title', 'month', 'day', 'time', 'location', 'category', 'description', 'deadline',
+        'sourcePassage', 'sourcePage', 'capacity', 'spotsLeft', 'newsletterId', 'editionMonth',
+        'createdAt', 'updatedAt', 'isAiExtracted'];
+    }
+    function eventMetadata(old, next) {
+      return changedText(old, next, 'title') && changedText(old, next, 'month') &&
+        changedText(old, next, 'day') && changedText(old, next, 'time') &&
+        changedText(old, next, 'location') && changedText(old, next, 'category') &&
+        changedText(old, next, 'description') && changedText(old, next, 'deadline') &&
+        changedText(old, next, 'sourcePassage') && changedOptionalText(old, next, 'newsletterId') &&
+        changedOptionalText(old, next, 'editionMonth') &&
+        next.get('sourcePage', 0) is int && next.get('createdAt', 0) is number &&
+        next.get('updatedAt', request.time) is timestamp && next.get('isAiExtracted', false) is bool &&
+        (next.get('capacity', null) == null || next.capacity is int) &&
+        (next.get('spotsLeft', null) == null || next.spotsLeft is int);
+    }
+    function managerRemovesRsvp(old, next) {
+      let removed = old.attendees.removeAll(next.attendees);
+      let uid = removed[0].get('userId', removed[0].id);
+      let before = old.get('rsvpMembers', {});
+      return next.diff(old).affectedKeys().hasOnly(['attendees', 'attendeesCount', 'rsvpMembers', 'spotsLeft']) &&
+        removed.size() == 1 && next.attendees == old.attendees.removeAll(removed) &&
+        next.attendeesCount == next.attendees.size() &&
+        next.rsvpMembers.diff(before).affectedKeys().hasOnly([uid]) && next.rsvpMembers[uid] == false &&
+        (next.get('spotsLeft', null) == old.get('spotsLeft', null) || next.spotsLeft is int);
+    }
     match /community_events/{eventId} {
       allow read: if isApproved();
-      allow create, delete: if databaseCleanupWriteAllowed() && (isManager());
-      allow update: if databaseCleanupWriteAllowed() && (isManager() || (isApproved() && ownRsvp()));
+      allow create: if databaseCleanupWriteAllowed() && isManager() &&
+        request.resource.data.keys().hasOnly(eventMetadataFields().concat(['attendees', 'attendeesCount'])) &&
+        request.resource.data.get('attendees', []) == [] && request.resource.data.get('attendeesCount', 0) == 0 &&
+        eventMetadata({}, request.resource.data);
+      allow update: if databaseCleanupWriteAllowed() &&
+        ((request.resource.data.diff(resource.data).affectedKeys().hasAll(['rsvpChange']) && isApproved() && ownRsvp()) || (isManager() && (
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(eventMetadataFields()) &&
+            eventMetadata(resource.data, request.resource.data)) ||
+          managerRemovesRsvp(resource.data, request.resource.data))));
+      allow delete: if databaseCleanupWriteAllowed() && isManager();
     }
 
     function highlightScalarFields(next) {
@@ -752,12 +895,13 @@ match /newsletters/{newsletterId} {
       return before is list && after is list && after.size() == before.size() + 1 &&
         !before.hasAny([last]) && after.removeAll([last]) == before &&
         last.keys().hasOnly(['id', 'senderId', 'senderName', 'senderRole', 'senderAvatar', 'body', 'createdAt', 'time']) &&
-        last.id is string && last.id.size() > 0 && last.id.size() <= 200 &&
+        directlyWritableText(last.id) && last.id.size() > 0 && last.id.size() <= 200 &&
         directlyWritableText(last.body) && last.body.size() > 0 && last.body.size() <= 10000 && last.body.matches('(?s).*[^\\s].*') &&
         last.senderId == request.auth.uid && last.senderRole == currentProfile().role &&
-        last.senderName == currentProfile().get('name', 'Resident') &&
+        last.senderName == currentProfile().get('name', 'Resident') && directlyWritableText(last.senderName) &&
         last.get('senderAvatar', '') == currentProfile().get('avatar_url', currentProfile().get('avatarUrl', '')) &&
-        last.createdAt is int && last.createdAt >= 0 && last.time is string && last.time.size() <= 100 &&
+        directlyWritableText(last.get('senderAvatar', '')) &&
+        last.createdAt is int && last.createdAt >= 0 && directlyWritableText(last.time) && last.time.size() <= 100 &&
         next.lastMessage == last.body && next.updatedAt == last.createdAt &&
         next.subject is string && next.subject.size() > 0 && next.subject.size() <= 160 &&
         (directlyWritableText(next.subject) || (before.size() > 0 && next.subject == resource.data.subject));
@@ -772,6 +916,10 @@ match /newsletters/{newsletterId} {
     function chatCursors(old, next) {
       return ownChatCursor(old, next, 'readBy') && ownChatCursor(old, next, 'hiddenBy');
     }
+    function legacyParticipant(person, uid) {
+      return person.keys().hasOnly(['id', 'name', 'avatar']) && person.id == uid &&
+        directlyWritableText(person.name) && directlyWritableText(person.get('avatar', ''));
+    }
     function chatCreate(kind, chatId) {
       let next = request.resource.data;
       return chatAccess(kind, next) && (kind != 'friend' || friendMaySend(next)) && next.id == chatId &&
@@ -782,10 +930,12 @@ match /newsletters/{newsletterId} {
           ? (next.participantIds is list && next.participantIds.size() == 2 && next.participantIds[0] != next.participantIds[1] &&
              chatApprovedUid(next.participantIds[0]) && chatApprovedUid(next.participantIds[1]) &&
              next.participants is list && next.participants.size() == 2 &&
-             next.participants[0].id == next.participantIds[0] && next.participants[1].id == next.participantIds[1] &&
+             legacyParticipant(next.participants[0], next.participantIds[0]) &&
+             legacyParticipant(next.participants[1], next.participantIds[1]) &&
              next.unreadBy == next.participantIds.removeAll([request.auth.uid]) && next.get('officeDirect', false) is bool)
           : (next.residentId == chatId && chatApprovedUid(next.residentId) &&
-             next.residentName is string && next.residentName.size() <= 300 &&
+             directlyWritableText(next.residentName) && next.residentName.size() <= 300 &&
+             directlyWritableText(next.get('residentAvatar', '')) &&
              next.residentEmail == '' && next.residentApt == '' && next.get('residentPhone', '') == '' &&
              next.unreadByResident == chatTeam(kind) && next.get(kind == 'office' ? 'unreadByVip' : 'unreadByCrew', false) == !chatTeam(kind))) &&
         validAppend([], next);
@@ -847,15 +997,16 @@ match /newsletters/{newsletterId} {
       return after.messages.size() == before.size() + 1 && !before.hasAny([added]) &&
         after.messages.removeAll([added]) == before &&
         added.keys().hasOnly(['id', 'senderId', 'senderName', 'senderAvatar', 'text', 'timestamp', 'createdAt', 'isSystem', 'actorId']) &&
-        added.id is string && added.id.size() > 0 && added.id.size() <= 200 &&
+        directlyWritableText(added.id) && added.id.size() > 0 && added.id.size() <= 200 &&
         directlyWritableText(added.text) && added.text.size() > 0 && added.text.size() <= 10000 && added.text.matches('(?s).*[^\\s].*') &&
-        added.timestamp is string && added.timestamp.size() <= 80 && added.createdAt is int && added.createdAt >= 0 &&
+        directlyWritableText(added.timestamp) && added.timestamp.size() <= 80 && added.createdAt is int && added.createdAt >= 0 &&
         after.lastMessage == added.text && after.lastMessageTime == added.timestamp && after.updatedAt == added.createdAt &&
         (leaving ? (added.senderId == 'system' && added.senderName == 'System' && added.isSystem == true &&
           added.actorId == request.auth.uid && added.text == profile.get('name', 'Resident') + ' left the conversation.') :
           (added.senderId == request.auth.uid && added.senderName == profile.get('name', 'Resident') &&
            added.get('isSystem', false) == false && !added.keys().hasAny(['actorId']))) &&
-        added.get('senderAvatar', '') == profile.get('avatarUrl', profile.get('avatar_url', ''));
+        added.get('senderAvatar', '') == profile.get('avatarUrl', profile.get('avatar_url', '')) &&
+        directlyWritableText(added.get('senderAvatar', '')) && directlyWritableText(added.senderName);
     }
     function marketCreate(chatId) {
       let profile = currentProfile();
@@ -874,9 +1025,13 @@ match /newsletters/{newsletterId} {
         data.participantIds == [data.sellerId, data.buyerId] &&
         data.buyerName == profile.get('name', 'Resident') && data.sellerName == seller.get('name', 'Resident') &&
         data.buyerAvatar == profile.get('avatarUrl', profile.get('avatar_url', '')) &&
+        directlyWritableText(data.buyerAvatar) && directlyWritableText(data.sellerAvatar) &&
+        directlyWritableText(data.buyerName) && directlyWritableText(data.sellerName) &&
+        directlyWritableText(data.get('buyerApt', '')) && directlyWritableText(data.get('sellerApt', '')) &&
         data.sellerAvatar == seller.get('avatarUrl', seller.get('avatar_url', '')) &&
         data.get('itemMediaUrl', '') == (listing.get('media', []).size() > 0 ? listing.media[0].get('url', '') : listing.get('mediaUrl', '')) &&
-        data.itemTitle == listing.get('title', '') && data.itemPrice == string(listing.get('price', 'FREE')) &&
+        data.itemTitle == listing.get('title', '') && directlyWritableText(data.itemTitle) &&
+        data.itemPrice == string(listing.get('price', 'FREE')) && directlyWritableText(data.itemPrice) &&
         data.unreadForSeller == true && data.unreadForBuyer == false && marketMessage([], data, false, profile);
     }
     function marketUpdate() {

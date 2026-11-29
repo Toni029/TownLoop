@@ -14,6 +14,9 @@ test('the trusted projection cannot introduce a new reference to a historical St
   const profile = { ...sensitive, avatarUrl: historical };
   assert.equal(directoryProjection('u1', profile).avatarUrl, '');
   assert.equal(directoryProjection('u1', profile, historical).avatarUrl, historical);
+  for (const name of [historical, 'feed/historical.jpg']) {
+    assert.equal(directoryProjection('u1', { ...profile, name }).name, 'Resident');
+  }
 });
 test('trusted sync reads current source transactionally and replaces rather than merges', async () => {
   let current = sensitive;

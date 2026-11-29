@@ -220,7 +220,7 @@ test('legacy direct chat can send ordinary text but cannot add a managed media l
  assert.equal((await ref.get()).get('messages')[0].body,'The meeting starts at 10.');
 });
 
-test('direct newsletter metadata rejects managed media while preserving a historical pointer',async()=>{
+test('newsletter and event schemas reject new media references while preserving supported updates',async()=>{
  const uid='news-rules-manager',email=uid+'@example.test';
  await getAuth(app).createUser({uid,email,password:'synthetic-only-password'});
  await db.doc('users/'+uid).set({approved:true,role:'vip'});
@@ -232,16 +232,56 @@ test('direct newsletter metadata rejects managed media while preserving a histor
  assert.equal((await ref.get()).get('pdfUrl'),historical);
  const newUrl={stringValue:'gs://cc-livingcommunity-app.firebasestorage.app/feed/disposable-news.jpg'};
  assert.equal((await clientWrite(ref.path,{pdfUrl:newUrl},email,['pdfUrl'])).status,403);
+ assert.equal((await clientWrite(ref.path,{description:newUrl},email,['description'])).status,403);
+ assert.equal((await clientWrite(ref.path,{metadata:{mapValue:{fields:{sourcePhoto:newUrl}}}},email,['metadata'])).status,403);
  assert.equal((await clientWrite(ref.path,{pdfUrl:{stringValue:'firestore:direct-media-check'}},email,['pdfUrl'])).status,200);
+ const chunk=ref.collection('chunks').doc('0');
+ const pdf={index:{integerValue:'0'},data:{stringValue:'data:application/pdf;base64,JVBERg=='},totalChunks:{integerValue:'1'},totalSize:{integerValue:'36'}};
+ assert.equal((await clientWrite(chunk.path,{...pdf,metadata:{mapValue:{fields:{link:newUrl}}}},email)).status,403);
+ assert.equal((await clientWrite(chunk.path,{...pdf,data:newUrl},email)).status,403);
+ assert.equal((await clientWrite(chunk.path,pdf,email)).status,200);
  const highlight=db.doc('community_highlights/disposable-reference-check');
  assert.equal((await clientWrite(highlight.path,{title:{stringValue:'Disposable note'},sourcePhoto:newUrl},email)).status,403);
  assert.equal((await clientWrite(highlight.path,{title:{stringValue:'Disposable note'},summary:newUrl},email)).status,403);
  assert.equal((await clientWrite(highlight.path,{title:{stringValue:'Disposable note'},summary:{stringValue:'Ordinary notice'}},email)).status,200);
+ await claim(target('feed/disposable-news.jpg'));
  const event=db.doc('community_events/disposable-reference-check');
- const unresolved=await clientWrite(event.path,{title:{stringValue:'Disposable event'},sourcePhoto:newUrl},email);
- assert.equal(unresolved.status,200);
- assert.equal((await event.get()).get('sourcePhoto'),newUrl.stringValue);
+ const eventTitle={stringValue:'Disposable event'};
+ assert.equal((await clientWrite(event.path,{title:eventTitle,sourcePhoto:newUrl},email)).status,403);
+ assert.equal((await clientWrite(event.path,{title:eventTitle,description:newUrl},email)).status,403);
+ assert.equal((await clientWrite(event.path,{title:eventTitle},email)).status,200);
+ assert.equal((await clientWrite(event.path,{location:{stringValue:'Clubhouse'}},email,['location'])).status,200);
+ assert.equal((await clientWrite(event.path,{attendees:{arrayValue:{values:[{mapValue:{fields:{id:{stringValue:uid},photo:newUrl}}}]}}},email,['attendees'])).status,403);
+ assert.equal((await event.get()).get('location'),'Clubhouse');
+ await event.update({attendees:[{id:'existing-attendee',name:'Test Neighbor'}],attendeesCount:1});
+ const removal={attendees:{arrayValue:{values:[]}},attendeesCount:{integerValue:'0'},rsvpMembers:{mapValue:{fields:{'existing-attendee':{booleanValue:false}}}}};
+ assert.equal((await clientWrite(event.path,removal,email,Object.keys(removal))).status,200);
+ assert.deepEqual((await event.get()).get('attendees'),[]);
+});
 
+test('Work Order writes validate new and changed fields and nested notes',async()=>{
+ const ref=db.doc('work_orders/schema-check');
+ const url={stringValue:'gs://cc-livingcommunity-app.firebasestorage.app/feed/disposable-news.jpg'};
+ const resident='schema-resident',residentEmail=resident+'@example.test';
+ await getAuth(app).createUser({uid:resident,email:residentEmail,password:'synthetic-only-password'});
+ await db.doc('users/'+resident).set({approved:true,role:'resident',name:'Resident test'});
+ await ref.set({userId:resident,storageDraft:false,status:'Queued',comments:[],historical:{file:'retained'}});
+ const patch=(fields,email=residentEmail)=>clientWrite(ref.path,fields,email,Object.keys(fields));
+ assert.equal((await patch({title:{stringValue:'Repair the door'}})).status,200);
+ assert.equal((await patch({unexpectedPhoto:url})).status,403);
+ assert.equal((await patch({description:url})).status,403);
+ assert.equal((await patch({historical:{mapValue:{fields:{file:url}}}})).status,403);
+ assert.deepEqual((await ref.get()).get('historical'),{file:'retained'});
+ const uid='schema-crew',email=uid+'@example.test';
+ await getAuth(app).createUser({uid,email,password:'synthetic-only-password'});
+ await db.doc('users/'+uid).set({approved:true,role:'crew',name:'Maintenance test'});
+ const text=value=>({stringValue:value});
+ const note={id:text('note'),role:text('Maintenance Crew'),author:text('Maintenance test'),authorId:text(uid),text:text('Door inspected'),timestamp:text('Just now')};
+ const comments=fields=>({arrayValue:{values:[{mapValue:{fields}}]}});
+ assert.equal((await patch({comments:comments({...note,metadata:{mapValue:{fields:{photo:url}}}})},email)).status,403);
+ const crewNote=await patch({comments:comments(note)},email);
+ assert.equal(crewNote.status,200,await crewNote.text());
+ assert.equal((await patch({status:text('In Progress'),statusNote:text('Inspection in progress')},email)).status,200);
 });
 
 test('Work Order read and delete permissions remain unchanged',async()=>{
@@ -325,6 +365,11 @@ test('the actual reference issuer binds new tickets to the object transaction',a
  await db.doc(collection+'/'+id).set({userId:'uploader',storageDraft:false});
  const storage={name:BUCKET,file:name=>bucket.file(name)};
  const input={collection,recordId:id,media:[{type:'image',url:path}]};
+ const protectedPath='feed/typed-display-name.jpg';
+ await claim(target(protectedPath));
+ await assert.rejects(authorizeReferences(db,storage,'uploader',{
+  ...input,media:[{...input.media[0],name:protectedPath}],
+ }),{code:'invalid-argument'});
  const first=Date.now();
  assert.deepEqual(await authorizeReferences(db,storage,'uploader',input),{authorized:true});
  const fields={media:{arrayValue:{values:[{mapValue:{fields:{

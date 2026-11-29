@@ -18,4 +18,9 @@ function rulesCompatible({database,liveHash,expectedHash,releaseUpdatedAt,policy
  const candidate=database===PINS.namedDatabase?PINS.namedRulesSha256:null;
  return !!candidate&&liveHash===candidate&&validatePolicy(receipt);
 }
-module.exports={rulesCompatible,mediaProvenanceMatches};
+function secureRemovalRulesCompatible({defaultHash,storageHash,storageReleaseUpdatedAt,policy,mediaPolicy,receipt}){
+ return defaultHash===PINS.defaultRulesSha256 &&
+  rulesCompatible({database:'(default)',liveHash:defaultHash,policy,receipt}) &&
+  rulesCompatible({database:'storage',liveHash:storageHash,releaseUpdatedAt:storageReleaseUpdatedAt,mediaPolicy,receipt});
+}
+module.exports={rulesCompatible,mediaProvenanceMatches,secureRemovalRulesCompatible};

@@ -6,9 +6,11 @@ function directoryProjection(uid, profile, previousAvatar) {
   const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
   const avatar = text(profile.avatarUrl || profile.avatar_url, 700000);
   const allowed = /^(data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}|https:\/\/lh[0-9]+[.]googleusercontent[.]com\/[A-Za-z0-9_./=+~-]+)$/.test(avatar);
+  const name = text(profile.name || profile.displayName, 200);
+  const mediaLink = /cc-livingcommunity-app[.]firebasestorage[.]app|(feed|marketplace|work_orders)\//i;
   return {
     uid,
-    name: text(profile.name || profile.displayName, 200) || 'Resident',
+    name: name && !mediaLink.test(name) ? name : 'Resident',
     avatarUrl: allowed || avatar === previousAvatar ? avatar : '',
     role: profile.role,
     approved: true,

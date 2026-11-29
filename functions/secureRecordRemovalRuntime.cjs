@@ -11,7 +11,7 @@ const {verifyOwnershipRules,BUCKET}=require('./recordMediaOwnership.cjs');
 async function verifiedRemovalDependencies(db) {
   if(process.env.TOWNLOOP_SECURE_RECORD_REMOVAL_ENABLED!=='true'||db.databaseId!=='(default)')
     throw Object.assign(new Error('secure_removal_not_ready'),{code:'failed-precondition'});
-  await verifyOwnershipRules();
+  await verifyOwnershipRules({secureRemoval:true});
   return {
     ...removalStorage(db,getStorage().bucket(BUCKET),{
       databases:require('./accountDeletionScope.cjs').DATABASES.map(id=>getFirestore(id)),
