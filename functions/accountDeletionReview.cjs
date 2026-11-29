@@ -125,6 +125,13 @@ exports.reviewAccountDeletionRequest = onCall({ ...options, timeoutSeconds: 60 }
     // worker independently checks its audit and authorization before any destruction.
     const automatic=activation.data()?.automaticApprovedProcessing===true&&retention.policyReady(activation.data())&&require('./accountDeletionScope.cjs').writeFreezeReady(activation.data());
     const status = decision === 'approved' ? automatic ? 'queued' : 'approved_held' : decision;
+    try {
+      await require('./mediaObjectCoordination.cjs').assertReferencedObjectsWritable(tx,db,{reason:review.reason,reasonReference:review.reasonReference});
+    } catch(error) {
+      if(['object_fenced','media_reference_inventory_bound'].includes(error.reason))
+        throw new HttpsError('failed-precondition','Use a case reference without a media link that is pending removal.');
+      throw error;
+    }
     const applyBudget=await budget(tx,db,token.uid,'adminMutation',ref.path);
     try{applyBudget();}catch(error){if(error.code==='resource-exhausted')throw new HttpsError('resource-exhausted','Please wait before submitting more review decisions.');throw error;}
     tx.create(ref.collection('reviews').doc(randomUUID()), { ...review, expiresAt: new Date(retention.deadlines(job.createdAt).retentionDueAt || Date.now()) });

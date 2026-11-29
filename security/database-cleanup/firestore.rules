@@ -205,7 +205,7 @@ service cloud.firestore {
         added.id is string && added.id.size() > 0 && added.id.size() <= 200 &&
         added.authorId == request.auth.uid && added.author == currentProfile().get('name', 'Resident') &&
         added.authorAvatar == socialAvatar() && added.get('authorEmail', '') == '' &&
-        added.get('unit', '') == 'TownLoop Resident' && added.text is string &&
+        added.get('unit', '') == 'TownLoop Resident' && directlyWritableText(added.text) &&
         added.text.size() > 0 && added.text.size() <= 10000 && added.text.matches('(?s).*[^\\s].*');
     }
     function socialLike(old, next) {
@@ -538,13 +538,18 @@ function pdfChunkShape(chunk, chunkId, parent) {
     chunk.data is string && chunk.data.size() == expected &&
     chunk.updatedAt == request.time;
 }
+function newsletterMediaAllowed(next, previous) {
+  return (next.get('pdfUrl', '') == previous.get('pdfUrl', '') || directlyWritableText(next.get('pdfUrl', ''))) &&
+    (next.get('fileUrl', '') == previous.get('fileUrl', '') || directlyWritableText(next.get('fileUrl', ''))) &&
+    (next.get('pageImages', []) == previous.get('pageImages', []) || next.get('pageImages', []) == []);
+}
 match /newsletters/{newsletterId} {
   allow read: if isApproved();
   // current is the published pointer, not an upload parent. Keep its existing
   // bounded pointer checks separately; never allow a /current/chunks namespace.
-  allow create: if databaseCleanupWriteAllowed() && (isManager() && (!pdfBudgetEnforced() ||
+  allow create: if databaseCleanupWriteAllowed() && newsletterMediaAllowed(request.resource.data, {}) && (isManager() && (!pdfBudgetEnforced() ||
     (newsletterId == 'current' ? request.resource.data.uploadState == 'published' : pdfParentCreate(newsletterId))));
-  allow update: if databaseCleanupWriteAllowed() && (isManager() && (!pdfBudgetEnforced() ||
+  allow update: if databaseCleanupWriteAllowed() && newsletterMediaAllowed(request.resource.data, resource.data) && (isManager() && (!pdfBudgetEnforced() ||
     (newsletterId == 'current' ? request.resource.data.uploadState == 'published' : pdfParentUpdate(newsletterId))));
   // No delete/recreate of active uploading parents. Uploaded/published retained
   // editions remain manageable through existing reviewed cleanup authorization.
@@ -606,9 +611,26 @@ match /newsletters/{newsletterId} {
       allow update: if databaseCleanupWriteAllowed() && (isManager() || (isApproved() && ownRsvp()));
     }
 
+    function highlightScalarFields(next) {
+      return directlyWritableText(next.get('title', '')) && directlyWritableText(next.get('category', '')) &&
+        directlyWritableText(next.get('authorLabel', '')) && directlyWritableText(next.get('description', '')) &&
+        directlyWritableText(next.get('summary', '')) && directlyWritableText(next.get('tag', '')) &&
+        directlyWritableText(next.get('date', '')) && directlyWritableText(next.get('newsletterId', '')) &&
+        directlyWritableText(next.get('editionMonth', '')) && directlyWritableText(next.get('sourcePassage', '')) &&
+        next.get('sourcePage', 0) is int && next.get('createdAt', 0) is number &&
+        next.get('updatedAt', request.time) is timestamp && next.get('isAiExtracted', false) is bool;
+    }
+    function highlightFields() {
+      return ['title', 'category', 'authorLabel', 'description', 'summary', 'tag', 'date', 'newsletterId',
+        'editionMonth', 'sourcePassage', 'sourcePage', 'createdAt', 'updatedAt', 'isAiExtracted'];
+    }
     match /community_highlights/{highlightId} {
       allow read: if isApproved();
-      allow write: if databaseCleanupWriteAllowed() && (isManager());
+      allow create: if databaseCleanupWriteAllowed() && isManager() &&
+        request.resource.data.keys().hasOnly(highlightFields()) && highlightScalarFields(request.resource.data);
+      allow update: if databaseCleanupWriteAllowed() && isManager() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(highlightFields()) && highlightScalarFields(request.resource.data);
+      allow delete: if databaseCleanupWriteAllowed() && isManager();
     }
 
     // Push tokens and delivery claims are accessible only to authenticated server code.
@@ -718,6 +740,12 @@ match /newsletters/{newsletterId} {
       return uid is string && uid.size() > 0 && user.approved == true &&
         user.role in ['resident', 'admin', 'vip', 'crew'];
     }
+    // These older direct clients cannot join an object-fence transaction.
+    // Allow ordinary text and external links. Managed media uses guarded writers.
+    function directlyWritableText(value) {
+      return value is string &&
+        !value.matches('(?is).*(cc-livingcommunity-app[.]firebasestorage[.]app|(feed|marketplace|work_orders)/).*');
+    }
     function validAppend(before, next) {
       let after = next.messages;
       let last = after[after.size() - 1];
@@ -725,13 +753,14 @@ match /newsletters/{newsletterId} {
         !before.hasAny([last]) && after.removeAll([last]) == before &&
         last.keys().hasOnly(['id', 'senderId', 'senderName', 'senderRole', 'senderAvatar', 'body', 'createdAt', 'time']) &&
         last.id is string && last.id.size() > 0 && last.id.size() <= 200 &&
-        last.body is string && last.body.size() > 0 && last.body.size() <= 10000 && last.body.matches('(?s).*[^\\s].*') &&
+        directlyWritableText(last.body) && last.body.size() > 0 && last.body.size() <= 10000 && last.body.matches('(?s).*[^\\s].*') &&
         last.senderId == request.auth.uid && last.senderRole == currentProfile().role &&
         last.senderName == currentProfile().get('name', 'Resident') &&
         last.get('senderAvatar', '') == currentProfile().get('avatar_url', currentProfile().get('avatarUrl', '')) &&
         last.createdAt is int && last.createdAt >= 0 && last.time is string && last.time.size() <= 100 &&
         next.lastMessage == last.body && next.updatedAt == last.createdAt &&
-        next.subject is string && next.subject.size() > 0 && next.subject.size() <= 160;
+        next.subject is string && next.subject.size() > 0 && next.subject.size() <= 160 &&
+        (directlyWritableText(next.subject) || (before.size() > 0 && next.subject == resource.data.subject));
     }
     function ownChatCursor(old, next, field) {
       let before = old.get(field, {});
@@ -819,7 +848,7 @@ match /newsletters/{newsletterId} {
         after.messages.removeAll([added]) == before &&
         added.keys().hasOnly(['id', 'senderId', 'senderName', 'senderAvatar', 'text', 'timestamp', 'createdAt', 'isSystem', 'actorId']) &&
         added.id is string && added.id.size() > 0 && added.id.size() <= 200 &&
-        added.text is string && added.text.size() > 0 && added.text.size() <= 10000 && added.text.matches('(?s).*[^\\s].*') &&
+        directlyWritableText(added.text) && added.text.size() > 0 && added.text.size() <= 10000 && added.text.matches('(?s).*[^\\s].*') &&
         added.timestamp is string && added.timestamp.size() <= 80 && added.createdAt is int && added.createdAt >= 0 &&
         after.lastMessage == added.text && after.lastMessageTime == added.timestamp && after.updatedAt == added.createdAt &&
         (leaving ? (added.senderId == 'system' && added.senderName == 'System' && added.isSystem == true &&

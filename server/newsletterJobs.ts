@@ -1,5 +1,6 @@
 import {budget, charge} from '../functions/abuseLimits.cjs';
 import {assertReferenceWritesAllowed} from '../functions/referenceWriteBarrier.cjs';
+import {assertReferencedObjectsWritable} from '../functions/mediaObjectCoordination.cjs';
 import {NEWSLETTER_EXTRACTION_VERSION} from '../src/utils/newsletterCoverage.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {retainedNativePdf} from './nativeNewsletter.ts';
@@ -8,6 +9,14 @@ import {newsletterAnalysisFailure} from './newsletterAnalysisErrors.ts';
 import {NewsletterInputError} from './newsletterPdfSecurity.ts';
 import {NewsletterPdfError} from './newsletterPdfText.ts';
 const referenceWriteGuard=(tx:any,db:any)=>assertReferenceWritesAllowed(tx,db,message=>Object.assign(new NewsletterInputError(message,503),{analysisCode:'database-cleanup-maintenance'}));
+async function checkMediaReferences(tx:any,db:any,data:unknown){
+ try{await assertReferencedObjectsWritable(tx,db,data);}
+ catch(error){
+  if(['object_fenced','media_reference_inventory_bound'].includes((error as any)?.reason))
+   throw Object.assign(new NewsletterInputError('This content has a media link awaiting removal or review.',409),{analysisCode:'media-reference-held'});
+  throw error;
+ }
+}
 const COLLECTION='newsletter_analysis_jobs', DAY=86400000, LEASE=400000;
 export const newsletterJobsEnabled=()=>process.env.TOWNLOOP_NEWSLETTER_ANALYSIS_JOBS_ENABLED==='true';
 async function adminApp(){const name='firebase-admin/app';return import(name);}
@@ -56,6 +65,7 @@ export async function startNewsletterJob(uid:string,input:any,db?:any,enqueue?: 
     checkpoints:reuse?old.checkpoints||{}:{},...(reuse&&old.inputHash?{inputHash:old.inputHash,totalBatches:old.totalBatches}:{}),createdAt:old?.createdAt||new Date(now),updatedAt:new Date(now),expiresAt:new Date(now+DAY)};
   // Duplicate active/successful requests above are free; every new generation is bounded.
   const applyBudget = await budget(tx,db,uid,'analysis',id,now);
+  await checkMediaReferences(tx,db,{request:next.request,checkpoints:next.checkpoints});
   applyBudget();
   tx.set(ref,next);return {id,result:next};
  });
@@ -131,13 +141,13 @@ export async function runNewsletterJob(task:{jobId:string;generation:number},dep
    }),
    save:async(hash,index,total,value,model)=>{
     if(Buffer.byteLength(JSON.stringify(value))>60000)throw Error('Analysis batch result is too large to save.');
-    await db.runTransaction(async(tx:any)=>{const d=await guard(tx);if(d.inputHash!==hash||d.totalBatches!==total||index<0||index>=total)throw Error('Analysis progress mismatch.');tx.update(ref,{[`checkpoints.${index}`]:{value,model},updatedAt:new Date()});});
+    await db.runTransaction(async(tx:any)=>{const d=await guard(tx);if(d.inputHash!==hash||d.totalBatches!==total||index<0||index>=total)throw Error('Analysis progress mismatch.');await checkMediaReferences(tx,db,{value,model});tx.update(ref,{[`checkpoints.${index}`]:{value,model},updatedAt:new Date()});});
    },
   };
   stage='model-processing';
   const result=await (deps.extract||extractNewsletterContent)({...job.request,base64Data:pdf,mimeType:'application/pdf',isReanalysis:true},checkpoints);
   if(Buffer.byteLength(JSON.stringify(result))>300000)throw Error('Analysis result is too large to save.');
-  await db.runTransaction(async(tx:any)=>{await guard(tx);tx.update(ref,{state:'succeeded',result:JSON.parse(JSON.stringify(result)),error:'',code:'',retryable:false,lease:null,updatedAt:new Date(),expiresAt:new Date(Date.now()+DAY)});});
+  await db.runTransaction(async(tx:any)=>{await guard(tx);await checkMediaReferences(tx,db,result);tx.update(ref,{state:'succeeded',result:JSON.parse(JSON.stringify(result)),error:'',code:'',retryable:false,lease:null,updatedAt:new Date(),expiresAt:new Date(Date.now()+DAY)});});
  }catch(error){
   const input=error instanceof NewsletterInputError||error instanceof NewsletterPdfError,failure=newsletterAnalysisFailure(error),retryable=input?error instanceof NewsletterInputError&&error.status>=500:stage!=='model-processing'||failure.retryable||(error as any)?.checkpointFailure===true;
   const code=input?(error as any).analysisCode||'analysis-input':stage==='model-processing'?failure.code:'analysis-source-unavailable';

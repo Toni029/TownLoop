@@ -2,7 +2,7 @@ const {test,after}=require('node:test'),assert=require('node:assert/strict'),{bu
 if(!/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||''))throw Error('Disposable local emulator required.');
 const requireFunctions=require('node:module').createRequire(require.resolve('../../functions/package.json')),{initializeApp,deleteApp}=requireFunctions('firebase-admin/app'),{getFirestore}=requireFunctions('firebase-admin/firestore');
 const app=initializeApp({projectId:'demo-townloop-news-job-tests'}),db=getFirestore(app,'(default)');after(()=>deleteApp(app));
-async function load(){const b=await build({entryPoints:['server/newsletterJobs.ts'],bundle:true,platform:'node',format:'cjs',write:false,packages:'external'}),m={exports:{}};new Function('require','module','exports',b.outputFiles[0].text)(require,m,m.exports);return m.exports;}
+async function load(){const b=await build({entryPoints:['server/newsletterJobs.ts'],bundle:true,platform:'node',format:'cjs',write:false,packages:'external'}),m={exports:{}};new Function('require','module','exports',b.outputFiles[0].text)(name=>name.startsWith('firebase-admin/')?requireFunctions(name):require(name),m,m.exports);return m.exports;}
 test.before(async()=>{const r=await fetch('http://'+process.env.FIRESTORE_EMULATOR_HOST+'/emulator/v1/projects/demo-townloop-news-job-tests/databases/(default)/documents',{method:'DELETE'});assert.equal(r.ok,true);});
 const value={monthEdition:'November 2026',events:[],highlights:[]};
 test('durable jobs resume only missing batches, enforce ownership and keep publishing separate',async()=>{
@@ -71,4 +71,29 @@ test('concurrent retries from distinct legacy histories still permit only one ac
  assert.deepEqual(results.filter(r=>r.status==='rejected').map(r=>r.reason.status),[409]);
  assert.equal(dispatched.length,1);
  assert.equal((await db.collection('newsletter_analysis_jobs').where('newsletterId','==',request.newsletterId).get()).docs.filter(row=>row.data().state==='queued').length,1);
+});
+
+test('newsletter requests and analysis checkpoints cannot add a fenced media reference',async()=>{
+ const api=await load(),uid='fenced-news-manager';
+ await db.doc('users/'+uid).set({approved:true,role:'admin'});
+ const path='feed/disposable-newsletter.jpg';
+ const key=require('node:crypto').createHash('sha256').update(path).digest('hex');
+ await db.doc('media_deletion_tombstones/objects/paths/'+key).set({state:'fenced'});
+ const link='gs://cc-livingcommunity-app.firebasestorage.app/'+path;
+ const input={newsletterId:'fenced-newsletter',isNewUpload:true};
+ const revision=async()=> 'disposable-revision';
+ await assert.rejects(api.startNewsletterJob(uid,{...input,editionTitle:link},db,async()=>{},revision),/link.*removal/i);
+ const job=await api.startNewsletterJob(uid,{...input,editionTitle:'Ordinary title'},db,async()=>{},revision);
+ await api.runNewsletterJob({jobId:job.jobId,generation:1},{
+  db,enabled:true,account:async()=>({disabled:false}),revision,loadPdf:async()=>'disposable-pdf',
+  extract:async(_input,cp)=>{
+   await cp.load('fenced-input',1);
+   await assert.rejects(cp.save('fenced-input',0,1,{value:link},'disposable-model'),/link.*removal/i);
+   await cp.save('fenced-input',0,1,{value:'Ordinary checkpoint'},'disposable-model');
+   return {value:link};
+  },
+ });
+ const saved=(await db.doc('newsletter_analysis_jobs/'+job.jobId).get()).data();
+ assert.equal(saved.state,'failed');assert.equal(saved.result,undefined);
+ assert.equal(saved.checkpoints[0].value.value,'Ordinary checkpoint');
 });

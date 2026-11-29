@@ -47,3 +47,14 @@ test('a paused processor cannot accept an approval that would lose its dispatch'
  await L.decideRequest(h.db, 'manager', {...input, decision:'rejected', confirmation:'rejected', reasonCategory:'invalid_request', reasonReference:'case-1'}, {now, processingAvailable:false});
  assert.equal(h.records.get(h.path).status, 'rejected');
 });
+
+test('a new account review cannot introduce a reference to fenced media',async()=>{
+ const path='feed/disposable-account-review.jpg';
+ const key=require('node:crypto').createHash('sha256').update(path).digest('hex');
+ const h=fixture({['media_deletion_tombstones/objects/paths/'+key]:{state:'fenced'}});
+ await L.submitRequest(h.db,'resident',{now,requestId:'first'});
+ await assert.rejects(L.decideRequest(h.db,'manager',{jobId:jobIdFor('resident'),requestId:'first',
+  decision:'approved',confirmation:'approved',reason:'gs://cc-livingcommunity-app.firebasestorage.app/'+path},{now:now+1}),
+ {code:'failed-precondition'});
+ assert.equal(h.records.get(h.path).status,'requested');
+});

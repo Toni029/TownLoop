@@ -70,6 +70,13 @@ async function decideRequest(db,actorId,input,{now=Date.now(),processingAvailabl
   const resident=decision==='rejected'?await tx.get(db.doc('users/'+job.uid)):null;
   const apply=await budget(tx,db,actorId,'adminMutation',ref.path,now);
   const review={decision,reviewerId:actorId,reviewedAt:new Date(now),reason:reason.trim(),reasonCategory:decision==='approved'?'verified_request':input.reasonCategory,reasonReference:decision==='approved'?'':input.reasonReference.trim(),policyReference:POLICY_ID};
+  try{
+   await require('./mediaObjectCoordination.cjs').assertReferencedObjectsWritable(tx,db,{reason:review.reason,reasonReference:review.reasonReference});
+  }catch(error){
+   if(['object_fenced','media_reference_inventory_bound'].includes(error.reason))
+    fail('failed-precondition','Use a case reference without a media link that is pending removal.');
+   throw error;
+  }
   const patch={review,status:decision==='approved'?'queued':'rejected',lastAttemptAt:new Date(now)};
   if(decision==='approved')Object.assign(patch,{authorization:{source:'admin_approval',actorId,authorizedAt:new Date(now),policyReference:POLICY_ID,requestId},executionSignal:(job.executionSignal||0)+1});
   apply();tx.create(ref.collection('reviews').doc(requestId+'_'+decision),{...review,requestId});tx.update(ref,patch);

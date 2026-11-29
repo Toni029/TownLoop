@@ -200,6 +200,50 @@ test('legacy social aliases preserve ordinary edits and cannot add a fenced atta
  }
 });
 
+test('legacy direct chat can send ordinary text but cannot add a managed media link',async()=>{
+ const ref=db.doc('office_chats/uploader');
+ const {name='Resident'}=(await db.doc('users/uploader').get()).data();
+ await ref.set({id:'uploader',residentId:'uploader',subject:'Community Office',messages:[]});
+ const append=body=>{
+  const text=value=>({stringValue:value});
+  const fields={
+   lastMessage:text(body),updatedAt:{integerValue:'1'},unreadByResident:{booleanValue:false},
+   unreadByVip:{booleanValue:true},messages:{arrayValue:{values:[{mapValue:{fields:{
+    id:text('sample'),senderId:text('uploader'),senderName:text(name),senderRole:text('resident'),
+    body:text(body),time:text('Today'),createdAt:{integerValue:'1'},
+   }}}]}},
+  };
+  return clientWrite(ref.path,fields,undefined,Object.keys(fields));
+ };
+ assert.equal((await append('gs://cc-livingcommunity-app.firebasestorage.app/feed/disposable-legacy.jpg')).status,403);
+ assert.equal((await append('The meeting starts at 10.')).status,200);
+ assert.equal((await ref.get()).get('messages')[0].body,'The meeting starts at 10.');
+});
+
+test('direct newsletter metadata rejects managed media while preserving a historical pointer',async()=>{
+ const uid='news-rules-manager',email=uid+'@example.test';
+ await getAuth(app).createUser({uid,email,password:'synthetic-only-password'});
+ await db.doc('users/'+uid).set({approved:true,role:'vip'});
+ const ref=db.doc('newsletters/direct-media-check');
+ const historical='gs://cc-livingcommunity-app.firebasestorage.app/feed/retained-news-pointer.jpg';
+ await ref.set({pdfUrl:historical,uploadState:'uploaded'});
+ const title={stringValue:'Ordinary edition title'};
+ assert.equal((await clientWrite(ref.path,{editionTitle:title},email,['editionTitle'])).status,200);
+ assert.equal((await ref.get()).get('pdfUrl'),historical);
+ const newUrl={stringValue:'gs://cc-livingcommunity-app.firebasestorage.app/feed/disposable-news.jpg'};
+ assert.equal((await clientWrite(ref.path,{pdfUrl:newUrl},email,['pdfUrl'])).status,403);
+ assert.equal((await clientWrite(ref.path,{pdfUrl:{stringValue:'firestore:direct-media-check'}},email,['pdfUrl'])).status,200);
+ const highlight=db.doc('community_highlights/disposable-reference-check');
+ assert.equal((await clientWrite(highlight.path,{title:{stringValue:'Disposable note'},sourcePhoto:newUrl},email)).status,403);
+ assert.equal((await clientWrite(highlight.path,{title:{stringValue:'Disposable note'},summary:newUrl},email)).status,403);
+ assert.equal((await clientWrite(highlight.path,{title:{stringValue:'Disposable note'},summary:{stringValue:'Ordinary notice'}},email)).status,200);
+ const event=db.doc('community_events/disposable-reference-check');
+ const unresolved=await clientWrite(event.path,{title:{stringValue:'Disposable event'},sourcePhoto:newUrl},email);
+ assert.equal(unresolved.status,200);
+ assert.equal((await event.get()).get('sourcePhoto'),newUrl.stringValue);
+
+});
+
 test('Work Order read and delete permissions remain unchanged',async()=>{
  for(const role of ['resident','crew','vip']){
   const uid='order-'+role;
