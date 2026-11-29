@@ -136,9 +136,30 @@ The schema candidate treats every new or changed field as either typed data with
 | Account-deletion review, both workflows | Review notes and case references consult the file fence before any new audit, job or resident-notice write. Retry does not recopy user text. | Normal decisions and held-link cases are covered. The account-deletion policy, work scheduling, historical requests and processing engine are unchanged. |
 | Named legacy database, secure deletion, Admin Cleanup and privileged maintenance | Existing deny-all named database rule stays in force. Individual, moderation and retention deletion use the existing coordinator candidate. Independent authorized account and Admin Cleanup guards stay intact. | Existing compatibility receipts still match production. The staged Secure Delete ownership pin cannot be activated until the direct client and privileged-reference contracts above are complete. |
 
-**Cutover gate.** The new rules, compatibility pins and server packages passed local checks. The live account-deletion receipt still matches the live Firestore hash. Admin Cleanup's receipt also matches the current function inventory and rules. The new Secure Delete runtime requires both receipts to match its exact Firestore candidate. Its Storage check accepts the existing guarded rules only with matching original provenance. The staged Android export computed the exact code 9 production fingerprint.
+**Production cutover complete (November 29, 2026).** The Storage diagnostic 403 came from a disabled Policy Troubleshooter API and denied service-account impersonation. A one-time Cloud Run Job confirmed the actual compute identity could read metadata and update it with generation and metageneration preconditions on disposable objects in all three supported folders. All valid updates preserved content checksums, and stale and wrong-generation requests returned 412. Temporary jobs and objects were removed. No IAM grants changed.
 
-Production Storage access remains unverified for the moderation and Work Order service identity. Its visible Editor and inherited bucket-owner roles do not list object get or update. There is no direct bucket role for this identity, and the effective IAM access check returned 403. Confirm or grant only the scoped Storage metadata access required for the new coordinator, then verify the deployed revisions and matching receipts before activating removal or restoring retention. No functions, permissions, rules, receipts, schedules or Android updates were changed. The historical dispositions below are independent of code deployment.
+The active Firestore ruleset is `65c8f3f1-1b4b-42a3-b507-13bd1827eed8` with SHA-256 `1f3734e5e9c0b508db0c91062139a57e87c5f41457b3d09467719c84f188c276`. The account-deletion and Database Cleanup receipts were updated in the same Firestore commit. The named Firestore and Storage rules were left on their existing revisions. Deployed archives matched the prepared packages, and the Secure Delete callable denied an unauthenticated request with HTTP 401.
+
+| Backend operation | Production revision |
+| --- | --- |
+| `secureRemoveRecord` | `secureremoverecord-00001-mip` |
+| `submitSafetyReport` | `submitsafetyreport-00004-yuf` |
+| `cleanupCompletedWorkOrders` | `cleanupcompletedworkorders-00003-sox` |
+| `reviewSafetyReport` | `reviewsafetyreport-00003-daf` |
+| `manageDatabaseCleanup` | `managedatabasecleanup-00012-cor` |
+| `manageInboxConversation` | `manageinboxconversation-00008-kem` |
+| `syncResidentDirectory` | `syncresidentdirectory-00003-xug` |
+| `issueMediaUpload` | `issuemediaupload-00003-her` |
+| `completeMediaUpload` | `completemediaupload-00003-jaf` |
+| `reviewAccountDeletionRequest` | `reviewaccountdeletionrequest-00006-tam` |
+| `fulfillApprovedAccountDeletions` | `fulfillapprovedaccountdeletions-00010-gaz` |
+| `processAccountDeletionJob` | `processaccountdeletionjob-00004-tam` |
+| `reconcileAccountDeletionUpload` | `reconcileaccountdeletionupload-00003-hap` |
+| `newsletterApi` | `newsletterapi-00011-kip` |
+| `discardNewsletterDraft` | `discardnewsletterdraft-00004-qol` |
+| `runNewsletterAnalysis` | `runnewsletteranalysis-00006-hix` |
+
+Android Production group `9c304204-db6e-4e1b-b348-6cb79bad862a` contains update `01a2299d-d919-76ca-b2ad-56cd69bf463c` for runtime `cb1537777d6277d7c0c4beab59024b02e5a0e911`. The public Expo updates endpoint returned that update for the code 9 Android headers. The hourly Work Order retention schedule is `ENABLED`. No production cleanup was manually invoked for verification. Automatic individual physical Storage cleanup remains disabled.
 
 | Historical object hash prefix | Exact generation / metadata generation | Verified record and admin decision |
 | --- | --- | --- |
