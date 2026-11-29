@@ -1,3 +1,4 @@
+const { assertReferencedObjectsWritable } = require('./mediaObjectCoordination.cjs');
 const { assertReferenceWritesAllowed } = require('./referenceWriteBarrier.cjs');
 // Explicit, non-destructive cutover. The legacy document remains byte-for-byte except
 // for a server-owned routing marker; no source message/media is removed.
@@ -93,6 +94,7 @@ async function upgradeLegacy(db, uid, data, now, {leave=false}={}) {
       memberIds: ids, memberRefs: Object.fromEntries(ids.map(id => [id, memberPath(cid,id).split('/')[1]])),
       status: type === 'private' && visibility.length < 2 ? 'read_only' : 'open', subject: type === 'private' ? String(old.subject || 'Conversation').slice(0,160) : type === 'office' ? 'Community Office' : 'Maintenance Crew',
       sequence: messages.length, createdAt: now, updatedAt: now, legacySource: `${data.source}/${data.legacyId}`, legacyVerified: true, legacyVisibility: visibility };
+    await assertReferencedObjectsWritable(tx,db,{subject:c.subject,messages});
     const result=leave?stageLeave(tx,db,uid,cid,{conversation:c,members,profiles},now):{};
     tx.create(db.doc(`inbox_conversations/${cid}`), c);
     for (const [i, m] of messages.entries()) tx.create(db.doc(`inbox_conversations/${cid}/messages/${m.id}`), {

@@ -185,6 +185,21 @@ test('an ordinary post edit cannot attach fenced media without a verified ticket
  }finally{await config.delete();}
 });
 
+test('legacy social aliases preserve ordinary edits and cannot add a fenced attachment',async()=>{
+ const path='feed/legacy-reference.jpg';
+ await claim(target(path));
+ for(const scope of ['posts','marketItems']){
+  const ref=db.doc(scope+'/legacy-edit');
+  await ref.set({authorId:'uploader',storageDraft:false,title:'Original',media:[]});
+  const mediaUrl='gs://cc-livingcommunity-app.firebasestorage.app/'+path;
+  const unsafe=await clientWrite(ref.path,{mediaUrl:{stringValue:mediaUrl}},undefined,['mediaUrl']);
+  assert.equal(unsafe.status,403);
+  const ordinary=await clientWrite(ref.path,{title:{stringValue:'Edited title'}},undefined,['title']);
+  assert.equal(ordinary.status,200);
+  assert.equal((await ref.get()).get('title'),'Edited title');
+ }
+});
+
 test('Work Order read and delete permissions remain unchanged',async()=>{
  for(const role of ['resident','crew','vip']){
   const uid='order-'+role;

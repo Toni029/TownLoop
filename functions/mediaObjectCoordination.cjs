@@ -62,4 +62,15 @@ function finishObjectDeletion(tx,snapshot,proof){
  if(held.state==='deleting')tx.update(snapshot.ref,{state:'removed',verifiedAbsentAt:proof.now});
 }
 
-module.exports={isObjectFencePath,objectStateRef,assertObjectWritable,reserveObjectGrant,claimObjectDeletion,armObjectDeletion,finishObjectDeletion};
+// Trusted writers must read these rows in the same transaction as their
+// reference writes. A concurrent fence either sees the committed reference on
+// rescan or causes the writer to retry against the fence.
+async function assertReferencedObjectsWritable(tx,db,data){
+ const {references}=require('./databaseCleanupStorage.cjs');
+ const paths=references(data).paths.filter(isObjectFencePath);
+ if(paths.length>80)fail('media_reference_inventory_bound');
+ const states=await Promise.all(paths.map(path=>tx.get(objectStateRef(db,path))));
+ for(const state of states)assertObjectWritable(state);
+}
+
+module.exports={assertReferencedObjectsWritable,isObjectFencePath,objectStateRef,assertObjectWritable,reserveObjectGrant,claimObjectDeletion,armObjectDeletion,finishObjectDeletion};

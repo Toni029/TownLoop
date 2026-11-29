@@ -79,11 +79,31 @@ test('safety submission and review cannot create evidence holds or copy review/c
   for (const [handler, data] of [
     [handlers.submitSafetyReport, { kind: 'post', id: 'target', reason: 'other', details: media }],
     [handlers.reviewSafetyReport, { reportId: 'report', action: 'resolve', note: media }],
-  ]) await assert.rejects(handler(request(data)), error => error.code === 'failed-precondition' && /maintenance/.test(error.message));
+  ]) await assert.rejects(handler(request(data)), error => error.code === 'failed-precondition' && (blocked(error) || /maintenance/.test(error.message)));
   assert.deepEqual([...h.records], before);
+  h.records.delete(REFERENCE_WRITE_CONTROL);
+  const path='marketplace/disposable-report.jpg';
+  let key=require('node:crypto').createHash('sha256').update(path).digest('hex');
+  h.records.set('media_deletion_tombstones/objects/paths/'+key,{state:'fenced'});
+  const body='gs://cc-livingcommunity-app.firebasestorage.app/'+path;
+  for (const [handler, data] of [
+    [handlers.submitSafetyReport,{kind:'post',id:'target',reason:'other',details:body}],
+    [handlers.reviewSafetyReport,{reportId:'report',action:'resolve',note:body}],
+  ]) await assert.rejects(handler(request(data)),error=>error.code==='failed-precondition'&&/link to media/.test(error.message));
+  assert.equal(h.records.get('moderation_reports/report').status,'open');
+
+  // The rollout remains blocked until production moderation can retire the
+  // parent without bypassing verified token revocation.
+  const parent='discussion_feed/target';
+  const authMediaPath='feed/synthetic-reported.jpg';
+  h.records.set(parent,{authorId:'a',mediaUrl:authMediaPath});
+  const revoked=await handlers.reviewSafetyReport(request({reportId:'report',action:'remove_content'}));
+  assert.equal(revoked.reviewed,true);
+  assert.equal(h.records.has(parent),false);
+
 });
 
-test('release gate diagnostic: the existing Inbox writer does not consult a pending object fence', async () => {
+test('trusted Inbox sends reject fenced media and still accept ordinary messages', async () => {
   const h = fixture();
   const { conversationId } = await h.call('a', { op: 'create', type: 'private', recipientIds: ['b'] });
   const { createHash } = require('node:crypto');
@@ -91,6 +111,8 @@ test('release gate diagnostic: the existing Inbox writer does not consult a pend
   const key = createHash('sha256').update(path).digest('hex');
   h.records.set('media_deletion_tombstones/objects/paths/' + key, { state: 'fenced' });
   const body = 'gs://cc-livingcommunity-app.firebasestorage.app/' + path;
-  await h.call('a', { op: 'send', conversationId, messageId: 'fence-diagnostic', body });
-  assert.equal(h.records.get('inbox_conversations/' + conversationId + '/messages/fence-diagnostic').body, body);
+  await assert.rejects(h.call('a', { op: 'send', conversationId, messageId: 'fence-diagnostic', body }), { reason: 'object_fenced' });
+  assert.equal(h.records.has('inbox_conversations/' + conversationId + '/messages/fence-diagnostic'), false);
+  const ordinary = await h.call('a', { op: 'send', conversationId, messageId: 'ordinary', body: 'See you later.' });
+  assert.equal(ordinary.messageId, 'ordinary');
 });

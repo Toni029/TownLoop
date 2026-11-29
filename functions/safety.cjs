@@ -1,3 +1,4 @@
+const {assertReferencedObjectsWritable}=require('./mediaObjectCoordination.cjs');
 const {assertReferenceWritesAllowed}=require('./referenceWriteBarrier.cjs');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { getAuth } = require('firebase-admin/auth');
@@ -16,6 +17,14 @@ async function actor(request, needManager = false) {
   return { db, uid };
 }
 function validated(action) { try { return action(); } catch (e) { throw new HttpsError('invalid-argument', e.message); } }
+async function checkMediaReferences(tx,db,data){
+  try { await assertReferencedObjectsWritable(tx,db,data); }
+  catch(error){
+    if(error.reason==='object_fenced'||error.reason==='media_reference_inventory_bound')
+      throw new HttpsError('failed-precondition','This report contains a link to media awaiting removal or review.');
+    throw error;
+  }
+}
 exports.submitSafetyReport = onCall(options, async request => {
   const { db, uid } = await actor(request);
   const target = validated(() => reportInput(request.data));
@@ -37,6 +46,7 @@ exports.submitSafetyReport = onCall(options, async request => {
     const day = new Date().toISOString().slice(0, 10), state = quota.data() || {};
     const count = state.day === day ? state.count || 0 : 0;
     if (count >= 20) throw new HttpsError('resource-exhausted', 'Daily report limit reached. Contact the office for urgent concerns.');
+    await checkMediaReferences(tx,db,{details:target.details});
     tx.create(destination, { ...target, reporterId: uid, targetUid, status: 'open', createdAt: FieldValue.serverTimestamp(),
       ...(existing.exists ? { previousReportId: key } : {}) });
     tx.set(db.doc(`safety_limits/${uid}`), { day, count: count + 1 }, {merge:true});
@@ -74,6 +84,7 @@ exports.reviewSafetyReport = onCall(options, async request => {
     const report = snapshot.data();
     if (!report) throw new HttpsError('not-found', 'Report unavailable.');
     if (report.status !== 'open') return;
+    await checkMediaReferences(tx,db,{reviewNote:note});
     if (action === 'remove_content') {
       if (!['post', 'listing', 'comment'].includes(report.kind) || !['discussion_feed', 'marketplace_posts', 'posts', 'marketItems'].includes(report.collection))
         throw new HttpsError('failed-precondition', 'User reports need office account review; no account is automatically removed.');

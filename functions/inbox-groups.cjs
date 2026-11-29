@@ -1,3 +1,4 @@
+const { assertReferencedObjectsWritable } = require('./mediaObjectCoordination.cjs');
 const {budget,charge}=require('./abuseLimits.cjs');
 const { assertReferenceWritesAllowed } = require('./referenceWriteBarrier.cjs');
 // Native Inbox v3, default database only. All mutations are trusted-server operations.
@@ -116,6 +117,7 @@ async function createConversation(db, uid, data, now) {
     const c = { id: cid, memberRefs: Object.fromEntries(ids.map(id => [id, memberPath(cid, id).split('/')[1]])), schemaVersion: 3, type, residentId: type === 'private' ? '' : residentId, memberIds: ids, status: 'open',
       subject: type === 'private' ? String(data.subject || 'Conversation').trim().slice(0, 160) : type === 'office' ? 'Community Office' : 'Maintenance Crew', sequence: 0, createdAt: now, updatedAt: now };
     const members = profiles.map(p => ({ uid: p.id, epoch: 1, status: 'active', joinedAt: now, leftAt: null, reason: '', readSequence: 0 }));
+    await assertReferencedObjectsWritable(tx, db, { subject: c.subject });
     tx.create(ref(db, cid), c);
     tx.set(route,{conversationId:cid});
     writeProjection(tx, db, cid, c, members, profiles, now);
@@ -187,6 +189,7 @@ async function sendMessage(db, uid, cid, data, now) {
     const message = { id: data.messageId, type: 'message', isSystem: false, senderId: uid, senderName: display(actor).name,
       senderRole: actor.role, senderAvatar: display(actor).avatar, body: data.body.trim(), createdAt: now,
       sequence: c.sequence + 1, visibility: [sender, ...recipients].map(visibilityKey), notify: true };
+    await assertReferencedObjectsWritable(tx, db, message);
     commitBudget();
     c.sequence++; c.updatedAt = now; c.lastMessageAt=now;
     if(resume){c.status='open';c.retention=null;tx.set(db.doc(`inbox_cleanup_requests/${cid}`),{conversationId:cid,status:'cancelled',reason:'new_message',updatedAt:now});}

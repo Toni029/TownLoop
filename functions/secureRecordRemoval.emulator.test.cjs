@@ -163,7 +163,7 @@ test('secure listing deletion retires its verified thumbnail and revokes the old
   ownerApproved:true,approvalReference:'fixture',trustedUploadsAfter:new Date(Date.now()-86400000),
   storageRulesSha256:require('./deletionMediaProvenance.json').storageRulesSha256,
   collections:{marketplace_posts:{action:'delete_linked_media_on_parent_deletion',reason:'fixture'}},
- });
+ },{merge:true});
  const {removalStorage}=require('./secureRecordRemovalStorage.cjs');
  // The Storage emulator keeps tokens separately from custom metadata. Bridge
  // only the PATCH transport, retaining the worker's normal verification.

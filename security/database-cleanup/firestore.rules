@@ -166,7 +166,10 @@ service cloud.firestore {
       return currentProfile().get('avatarUrl', '') != '' ? currentProfile().avatarUrl : currentProfile().get('avatar_url', '');
     }
     function socialNew(data, legacy, market) {
-      return published(data) && socialOwner(data, legacy) &&
+      return data.keys().hasOnly(['storageDraft', 'userId', 'authorId', 'uid', 'createdAt',
+        'title', 'author', 'authorAvatar', 'authorEmail', 'unit', 'media', 'mediaUrl', 'comments',
+        'timeAgo', 'content', 'tag', 'likes', 'likedBy', 'description', 'price', 'sold', 'claimed']) &&
+        published(data) && socialOwner(data, legacy) &&
         data.get('userId', request.auth.uid) == request.auth.uid &&
         data.get('authorId', request.auth.uid) == request.auth.uid && data.get('uid', request.auth.uid) == request.auth.uid &&
         data.createdAt == request.time &&
@@ -230,15 +233,19 @@ service cloud.firestore {
     match /posts/{postId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/posts/$(postId)) || published(resource.data) || resource.data.get('userId', '') == request.auth.uid);
       allow list: if isApproved() && published(resource.data);
-      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('posts', postId) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, true, false)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'posts', 'posts/'+postId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, false) && socialQuota('posts/'+postId, false) && uploadTicketIntegrity());
+      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('posts', postId) && emptySocialAttachments(request.resource.data) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, true, false)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'posts', 'posts/'+postId) && uploadTicketIntegrity());
+      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, false) && socialQuota('posts/'+postId, false) && uploadTicketIntegrity() &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['media', 'mediaUrl']) ||
+          emptySocialAttachments(request.resource.data)));
       allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, true) || isManager()));
     }
     match /marketItems/{itemId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/marketItems/$(itemId)) || published(resource.data) || resource.data.get('userId', '') == request.auth.uid);
       allow list: if isApproved() && published(resource.data);
-      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('marketItems', itemId) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, true, true)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'listings', 'marketItems/'+itemId) && uploadTicketIntegrity());
-      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, true) && socialQuota('marketItems/'+itemId, true) && uploadTicketIntegrity());
+      allow create: if databaseCleanupWriteAllowed() && (isApproved() && mediaParentMayCreate('marketItems', itemId) && emptySocialAttachments(request.resource.data) && (mediaDraft(request.resource.data) || socialNew(request.resource.data, true, true)) && usesQuota(request.resource.data.get('storageDraft',false) == true ? 'drafts' : 'listings', 'marketItems/'+itemId) && uploadTicketIntegrity());
+      allow update: if databaseCleanupWriteAllowed() && (isApproved() && socialUpdate(true, true) && socialQuota('marketItems/'+itemId, true) && uploadTicketIntegrity() &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['media', 'mediaUrl']) ||
+          emptySocialAttachments(request.resource.data)));
       allow delete: if databaseCleanupWriteAllowed() && (isApproved() && (socialOwner(resource.data, true) || isManager()));
     }
     function emptySocialAttachments(data) {
