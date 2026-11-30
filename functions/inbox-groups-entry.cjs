@@ -3,6 +3,9 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { getFirestore } = require('firebase-admin/firestore');
 const { getAuth } = require('firebase-admin/auth');
+const { getApps, initializeApp } = require('firebase-admin/app');
+
+if (!getApps().length) initializeApp();
 const { operate } = require('./inbox-groups.cjs');
 const { deliverGroup } = require('./inbox-groups-push.cjs');
 const options = { region: 'us-central1', maxInstances: 4, timeoutSeconds: 60 };
