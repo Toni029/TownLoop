@@ -188,16 +188,17 @@ function DeleteControl({ onRequest, busy, compact = false, nearPrice = false }: 
     style={compact ? { width: 44, height: 44, alignItems: nearPrice ? "center" : "flex-end", justifyContent: "center" } : { padding: 4 }}
   ><Trash2 size={14} color="#a8a29e" /></Pressable>;
 }
-function DeleteConfirmation({ kind, busy, onConfirm, onCancel }: {
+function DeleteConfirmation({ kind, busy, deleting, onConfirm, onCancel }: {
   kind: SocialKind;
   busy: boolean;
+  deleting: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8,paddingVertical:8,maxWidth:"100%"}}>
     <Copy style={{color:"#be123c",flexShrink:1}}>Delete this {kind === "post" ? "post" : "listing"}?</Copy>
-    <Action compact label="Delete" tone="rose" disabled={busy} onPress={onConfirm}/>
-    <Action compact label="Cancel" tone="light" disabled={busy} onPress={onCancel}/>
+    <Action compact label={deleting ? "Deleting…" : "Delete"} tone="rose" disabled={busy || deleting} onPress={onConfirm}/>
+    <Action compact label={deleting ? "Close" : "Cancel"} tone="light" onPress={onCancel}/>
   </View>;
 }
 export function Comments({
@@ -499,6 +500,7 @@ export function SocialFeed({
   error,
   retry,
   busy,
+  deleting,
   reactionsReady,
   unread,
   onCreate,
@@ -518,6 +520,7 @@ export function SocialFeed({
   error: string;
   retry: () => void;
   busy: boolean;
+  deleting?: string | null;
   reactionsReady: boolean;
   unread: number;
   onCreate: () => void;
@@ -574,7 +577,7 @@ export function SocialFeed({
                     />
                   )}
                 </View>
-                {pendingDelete===`post:${post.id}` && <DeleteConfirmation kind="post" busy={busy} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("post",String(post.id))}/>}
+                {pendingDelete===`post:${post.id}` && <DeleteConfirmation kind="post" busy={busy} deleting={deleting === `post:${post.id}`} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("post",String(post.id))}/>}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Read ${post.title}`}
@@ -745,7 +748,7 @@ export function SocialFeed({
                     )}
                   </View>
                 </View>
-                {pendingDelete===`listing:${item.id}` && <DeleteConfirmation kind="listing" busy={busy} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("listing",String(item.id))}/>}
+                {pendingDelete===`listing:${item.id}` && <DeleteConfirmation kind="listing" busy={busy} deleting={deleting === `listing:${item.id}`} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("listing",String(item.id))}/>}
                 <View
                   style={[
                     s.row,
@@ -993,6 +996,7 @@ export function Detail({
   item,
   user,
   busy,
+  deleting = false,
   reactionsReady,
   onClose,
   onAction,
@@ -1006,6 +1010,7 @@ export function Detail({
   item: Post | Listing;
   user: UserProfile | null;
   busy: boolean;
+  deleting?: boolean;
   reactionsReady: boolean;
   onClose: () => void;
   onAction: SocialAction;
@@ -1040,7 +1045,7 @@ export function Detail({
           )}
         </View>
       </View>
-      {pendingDelete===`${kind}:${item.id}` && <DeleteConfirmation kind={kind} busy={busy} onCancel={()=>setPendingDelete(null)} onConfirm={()=>void onAction(kind,String(item.id),"delete").then(deleted=>{if(deleted)setPendingDelete(null);})}/>}
+      {pendingDelete===`${kind}:${item.id}` && <DeleteConfirmation kind={kind} busy={busy} deleting={deleting} onCancel={()=>setPendingDelete(null)} onConfirm={()=>void onAction(kind,String(item.id),"delete").then(deleted=>{if(deleted)setPendingDelete(null);})}/>}
       {post && <View style={s.row}><Pill label={post.tag} /></View>}
       <Copy style={{ fontSize: 14, lineHeight: 23 }}>
         {post?.content || listing?.description}

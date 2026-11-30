@@ -62,6 +62,7 @@ export function WorkOrdersFeed({
   refreshing,
   onRefresh,
   busy,
+  deleting,
   onCreate,
   onEdit,
   onAction,
@@ -76,6 +77,7 @@ export function WorkOrdersFeed({
   refreshing: boolean;
   onRefresh: () => Promise<void>;
   busy: boolean;
+  deleting?: string | null;
   onCreate: () => void;
   onEdit: (order: WorkOrder) => void;
   onAction: (
@@ -284,6 +286,7 @@ export function WorkOrdersFeed({
             expanded={expanded === String(order.id)}
             toggle={toggleOrder}
             busy={busy}
+            deleting={deleting === String(order.id)}
             onAction={onAction}
             onEdit={onEdit}
           />
@@ -300,6 +303,7 @@ const OrderCard = memo(function OrderCard({
   expanded,
   toggle,
   busy,
+  deleting,
   onAction,
   onEdit,
 }: {
@@ -311,6 +315,7 @@ const OrderCard = memo(function OrderCard({
   expanded: boolean;
   toggle: (id: string) => void;
   busy: boolean;
+  deleting: boolean;
   onAction: (
     id: string,
     action: OrderAction,
@@ -691,13 +696,13 @@ const OrderCard = memo(function OrderCard({
               <View style={s.row}>
                 <Copy>Delete?</Copy>
                 <Action
-                  label="Yes"
+                  label={deleting ? "Deleting…" : "Yes"}
                   tone="rose"
-                  disabled={disabled}
+                  disabled={disabled || deleting}
                   onPress={() => void act("delete")}
                 />
                 <Action
-                  label="Cancel"
+                  label={deleting ? "Close" : "Cancel"}
                   tone="light"
                   onPress={() => setConfirm(false)}
                 />

@@ -77,15 +77,18 @@ export default function SocialScreen() {
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const lock = useRef(false);
+  const deleteLock = useRef(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(() => new Set());
   const resolveAvatar = useMemo(() => avatarResolver(directory.items, user), [directory.items, user]);
-  const resolvedPosts = useMemo(() => posts.items.map((p) => ({
+  const resolvedPosts = useMemo(() => posts.items.filter(p => !deleted.has(`post:${p.id}`)).map((p) => ({
     ...withAvatar(p, directory.items, user, resolveAvatar),
     unit: residentLabel,
     liked: p.likedBy[uid] === true,
-  })), [posts.items, directory.items, user, resolveAvatar, uid, residentLabel]);
-  const resolvedListings = useMemo(() => listings.items.map((p) =>
+  })), [posts.items, directory.items, user, resolveAvatar, uid, residentLabel, deleted]);
+  const resolvedListings = useMemo(() => listings.items.filter(p => !deleted.has(`listing:${p.id}`)).map((p) =>
     ({...withAvatar(p, directory.items, user, resolveAvatar), unit: residentLabel}),
-  ), [listings.items, directory.items, user, resolveAvatar, residentLabel]);
+  ), [listings.items, directory.items, user, resolveAvatar, residentLabel, deleted]);
   const chats = useMemo(() => orderedChats(inbox.items, uid), [inbox.items, uid]);
   const unread = chats.filter((c) =>
     chatSide(c, uid) === "seller" ? c.unreadForSeller : c.unreadForBuyer,
@@ -115,19 +118,31 @@ export default function SocialScreen() {
       setBusy(false);
     }
   }, []);
-  const action: SocialAction = async (kind, id, operation, payload) =>
-    perform(
-      async () => {
+  const action: SocialAction = async (kind, id, operation, payload) => {
+    if (operation === "delete") {
+      if (deleteLock.current) return false;
+      deleteLock.current = true;
+      setDeleting(`${kind}:${id}`);
+      setError("");
+      try {
         await changeSocial(id, kind, operation, payload);
-      },
-      operation === "comment"
-        ? "Comment posted!"
-        : operation === "sold"
-          ? "Listing status updated"
-          : operation === "delete" && kind !== "listing"
-            ? "Item deleted"
-            : "",
+        setDeleted(previous => new Set([...previous, `${kind}:${id}`]));
+        setSelected(value => value?.kind === kind && value.id === id ? null : value);
+        setToast("Item deleted");
+        return true;
+      } catch (error) {
+        setError(error instanceof Error ? error.message : "Unable to verify deletion.");
+        return false;
+      } finally {
+        deleteLock.current = false;
+        setDeleting(null);
+      }
+    }
+    return perform(
+      () => changeSocial(id, kind, operation, payload),
+      operation === "comment" ? "Comment posted!" : operation === "sold" ? "Listing status updated" : "",
     );
+  };
   const readChatAction = useCallback(
     (id: string) => perform(() => changeChat(id, "read")),
     [perform],
@@ -166,6 +181,7 @@ export default function SocialScreen() {
           inbox.retry();
         }}
         busy={busy}
+        deleting={deleting}
         reactionsReady={!posts.loading && !posts.error}
         unread={unread}
         onEdit={listing => { setSelected(null); setEditing(listing); }}
@@ -208,6 +224,7 @@ export default function SocialScreen() {
           item={item}
           user={user}
           busy={busy}
+          deleting={deleting === `${selected.kind}:${selected.id}`}
           reactionsReady={!posts.loading && !posts.error}
           onClose={() => setSelected(null)}
           onAction={action}

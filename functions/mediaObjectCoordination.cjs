@@ -43,8 +43,11 @@ function claimObjectDeletion(tx,snapshot,proof){
   if(!before||!['fenced','deleting','removed'].includes(before.state)||!sameDeletion(before,proof))fail('object_generation_changed');
   return before;
  }
- if((before?.referenceUntil||0)>now)fail('pending_reference_grant');
- if((before?.uploadUntil||0)>now)fail('pending_upload_grant');
+ const retryAt=Math.max(before?.referenceUntil||0,before?.uploadUntil||0);
+ if(retryAt>now){
+  const reason=retryAt===(before?.uploadUntil||0)?'pending_upload_grant':'pending_reference_grant';
+  throw Object.assign(Error(reason),{reason,retryAt,code:'failed-precondition'});
+ }
  const next={state:'fenced',jobId,generation,metageneration,claimedAt:now};
  tx.set(snapshot.ref,next);
  return next;

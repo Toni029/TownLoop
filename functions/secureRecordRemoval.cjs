@@ -18,7 +18,22 @@ function canRemove(profile, parent, collection, uid) {
   return ['resident','crew'].includes(profile.role)&&(parent.userId??parent.authorId)===uid;
 }
 
-async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke,retentionEligible,moderation}) {
+async function removalStatus(db,{collection,id,uid}){
+  if(!Object.hasOwn(FOLDERS,collection)||typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))deny('invalid-argument');
+  const path=collection+'/'+id;
+  const [parent,job,profile,revoked]=await db.getAll(
+    db.doc(path),db.doc('media_cleanup_jobs/'+hash('secure-record-access-removal:'+path)),
+    db.doc('users/'+uid),db.doc('account_access_revocations/'+uid),
+  );
+  const receipt=job.data();
+  if(revoked.exists||!canRemove(profile.data(),parent.data()||receipt?.owner||{},collection,uid))deny('permission-denied');
+  if(receipt?.status==='removed'&&!parent.exists)return {status:'removed'};
+  if(!parent.exists)deny('not-found');
+  if(receipt?.leaseUntil>Date.now())return {status:'working',retryAt:receipt.leaseUntil};
+  return {status:'ready'};
+}
+
+async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke,verifyFencedReferences,retentionEligible,moderation}) {
   if(!Object.hasOwn(FOLDERS,collection)||typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))deny('invalid-argument');
   if(!retentionEligible){
     if(typeof uid!=='string'||!uid||uid.includes('/'))deny('unauthenticated');
@@ -107,6 +122,7 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
         tx.update(job,{manifest});
       });
     }
+    if(verifyFencedReferences)await verifyFencedReferences(manifest,target);
     for(const entry of manifest){
       await db.runTransaction(async tx=>{await load(tx,lease);});
       try { await revoke(entry,target); }
@@ -153,4 +169,4 @@ async function moderateParentRemoval(db,{uid,reportId,note},deps){
   await removeRecord(db,{collection:data.collection,id:data.id,uid},{...deps,moderation:{reportId,note}});
   return {reviewed:true};
 }
-module.exports={removeRecord,moderateParentRemoval};
+module.exports={removeRecord,moderateParentRemoval,removalStatus};

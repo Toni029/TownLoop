@@ -21,14 +21,61 @@ function scanReferenceData(data){
  function strings(v){if(typeof v==='string'){if(v.includes('cc-livingcommunity-app.firebasestorage.app')&&!references({text:v}).paths.length)ambiguous=true;}else if(Array.isArray(v))v.forEach(strings);else if(v&&typeof v==='object'&&typeof v.toMillis!=='function')Object.values(v).forEach(strings);}
  strings(content);return{paths:refs.paths,ambiguous};
 }
-async function sharedReferenceState(name,{databases,listPage,maxDocuments=2500,excludeDefaultPath}){
- let seen=0,ambiguous=false;const deadline=Date.now()+20000;
- for(const db of databases){
-  const pager=listPage(db);
-  async function visit(collection){let token='';do{const page=await pager(collection,token,25);for(const path of page.paths){if(++seen>maxDocuments||Date.now()>deadline)throw Error('reference_inventory_incomplete');const ref=db.doc(path),snap=await ref.get();if(snap.exists&&!(db.databaseId==='(default)'&&path===excludeDefaultPath)){const refs=scanReferenceData(snap.data());if(refs.paths.includes(name))return true;ambiguous=ambiguous||refs.ambiguous;}const children=await ref.listCollections();if(children.length>50)throw Error('reference_inventory_incomplete');for(const child of children)if(await visit(child.path))return true;}token=page.next;}while(token);return false;}
-  const roots=await db.listCollections();if(roots.length>100)throw Error('reference_inventory_incomplete');
-  for(const root of roots){if(['safety_limits','media_cleanup_jobs','media_deletion_tombstones','media_cleanup_cursors','deletion_policies','database_cleanup_jobs','database_cleanup_control','database_cleanup_fences','database_cleanup_audit','database_cleanup_policies'].includes(root.id))continue;if(await visit(root.path))return{shared:true,ambiguous};}
- }return{shared:false,ambiguous};
+async function sharedReferencesState(names,{databases,listPage,referenceReader,maxDocuments=2500,timeoutMs=20000,excludeDefaultPath}){
+ const targets=new Set(names),shared=new Set();
+ let seen=0,ambiguous=false;
+ const deadline=Date.now()+timeoutMs;
+ const check=()=>{if(Date.now()>deadline)throw Error('reference_inventory_incomplete');};
+ // Interleave roots and both databases. Each task schedules just one network
+ // operation, so no recursive visit can hold a slot while waiting for children.
+ let available=32;
+ const queue=[];
+ async function read(action){
+  if(available===0)await new Promise(resolve=>queue.push(resolve));
+  else available--;
+  try{check();return await action();}
+  finally{const next=queue.shift();if(next)next();else available++;}
+ }
+ async function visitDatabase(db){
+  const source=referenceReader?.(db);
+  const pager=source?.page||listPage(db);
+  async function visit(collection){
+   let token='';
+   do{
+    if(shared.size===targets.size)return;
+    const page=await read(()=>pager(collection,token,25));
+    seen+=page.paths.length;
+    if(seen>maxDocuments)throw Error('reference_inventory_incomplete');
+    if(page.paths.length){
+     const records=source ? page.records : (await read(()=>db.getAll(...page.paths.map(path=>db.doc(path))))).map(snap=>({path:snap.ref.path,data:snap.data()}));
+     for(const record of records){
+      if(!record.data||(db.databaseId==='(default)'&&record.path===excludeDefaultPath))continue;
+      const found=scanReferenceData(record.data);
+      for(const path of found.paths)if(targets.has(path))shared.add(path);
+      ambiguous=ambiguous||found.ambiguous;
+     }
+     if(shared.size===targets.size)return;
+     const children=await Promise.all(page.paths.map(path=>read(()=>source?source.children(path):db.doc(path).listCollections())));
+     const paths=children.flatMap(collections=>{
+      if(collections.length>50)throw Error('reference_inventory_incomplete');
+      return collections.map(child=>child.path);
+     });
+     await Promise.all(paths.map(visit));
+    }
+    token=page.next;
+   }while(token);
+  }
+  const roots=await read(()=>source?source.children(''):db.listCollections());
+  if(roots.length>100)throw Error('reference_inventory_incomplete');
+  await Promise.all(roots.filter(root=>!['safety_limits','media_cleanup_jobs','media_deletion_tombstones','media_cleanup_cursors','deletion_policies','database_cleanup_jobs','database_cleanup_control','database_cleanup_fences','database_cleanup_audit','database_cleanup_policies'].includes(root.id)).map(root=>visit(root.path)));
+ }
+ await Promise.all(databases.map(visitDatabase));
+ check();
+ return{shared,ambiguous};
+}
+async function sharedReferenceState(name,options){
+ const state=await sharedReferencesState([name],options);
+ return {shared:state.shared.has(name),ambiguous:state.ambiguous};
 }
 async function processDeletedPost(job,deps){
  const outcome={status:'held',deleted:[],retained:[],retry:[]};
@@ -136,4 +183,4 @@ async function handleDeletedPost(db,bucket,job,{referenceState,withReferenceProt
  await db.runTransaction(async tx=>{const current=(await tx.get(ref)).data();assertLease(current);tx.update(ref,{...outcome,lastAttemptAt:new Date()});});if(outcome.retry.length)throw Error('post_media_retry_required');return outcome;
  } finally {await db.runTransaction(async tx=>{if((await tx.get(ref)).data()?.lease===lease)tx.update(ref,{lease:null,leaseUntil:0});});}
 }
-module.exports={FOLDERS,deletedPostJob,processDeletedPost,sharedReferenceState,handleDeletedPost};
+module.exports={sharedReferencesState,FOLDERS,deletedPostJob,processDeletedPost,sharedReferenceState,handleDeletedPost};

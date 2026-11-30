@@ -1,7 +1,7 @@
 'use strict';
 
 const {references,canonicalPath}=require('./databaseCleanupStorage.cjs');
-const {sharedReferenceState}=require('./postMediaCleanup.cjs');
+const {sharedReferencesState}=require('./postMediaCleanup.cjs');
 const {FOLDERS,trustedMedia}=require('./mediaCleanupPolicy.cjs');
 const {revokeVerifiedToken}=require('./mediaTokenRevocation.cjs');
 const {retireFencedListingThumbnail}=require('./marketplaceListingRetirement.cjs');
@@ -9,9 +9,10 @@ const {retireFencedListingThumbnail}=require('./marketplaceListingRetirement.cjs
 const blocked=()=>Object.assign(new Error('media_access_requires_review'),{code:'failed-precondition'});
 
 function removalStorage(db,bucket,scanOptions) {
-  async function assertExclusive(name,parent) {
-    const state=await sharedReferenceState(name,{...scanOptions,excludeDefaultPath:parent.path});
-    if(state.shared||state.ambiguous)throw blocked();
+  async function assertExclusive(entries,parent) {
+    if(!entries.length)return;
+    const state=await sharedReferencesState(entries.map(entry=>entry.name),{...scanOptions,excludeDefaultPath:parent.path});
+    if(state.shared.size||state.ambiguous)throw blocked();
   }
 
   async function inventory(parent,record) {
@@ -48,17 +49,15 @@ function removalStorage(db,bucket,scanOptions) {
     }
     for(const file of manifest){
       if(collection==='marketplace_posts')await retireFencedListingThumbnail(db,parent,file.name);
-      await assertExclusive(file.name,parent);
     }
+    await assertExclusive(manifest,parent);
     return manifest;
   }
 
   return {
     inventory,
-    revoke:async (entry,parent)=>{
-      await assertExclusive(entry.name,parent);
-      await revokeVerifiedToken(bucket.file(entry.name),entry);
-    },
+    verifyFencedReferences:assertExclusive,
+    revoke:async entry=>revokeVerifiedToken(bucket.file(entry.name),entry),
   };
 }
 
