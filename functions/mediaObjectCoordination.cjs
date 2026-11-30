@@ -25,10 +25,41 @@ function assertObjectWritable(snapshot){
 
 // Call before returning an upload or reference ticket. The transaction must also
 // commit that ticket, so a sibling transaction cannot claim the file in between.
-function reserveObjectGrant(tx,snapshot,kind,expiresAt,now){
+function reserveObjectGrant(tx,snapshot,kind,expiresAt,now,parentPath){
  if(!['reference','upload'].includes(kind)||!Number.isSafeInteger(now)||!Number.isSafeInteger(expiresAt)||expiresAt<=now)throw Error('invalid_media_grant');
  const state=assertObjectWritable(snapshot),field=kind+'Until';
- if((state?.[field]||0)<expiresAt)tx.set(snapshot.ref,{state:'open',[field]:expiresAt},{merge:true});
+ if(kind==='reference'){
+  const priorUntil=state?.referenceUntil||0;
+  // A mixed or legacy grant stays unscoped until every grant in that window expires.
+  const scope=priorUntil>now&&state?.referenceParent!==parentPath?null:parentPath??null;
+  tx.set(snapshot.ref,{state:'open',referenceUntil:Math.max(priorUntil,expiresAt),referenceParent:scope},{merge:true});
+ }else if((state?.[field]||0)<expiresAt)tx.set(snapshot.ref,{state:'open',[field]:expiresAt},{merge:true});
+}
+
+// This flag remains off until the previous issuer revision has drained. An
+// older writer cannot record the scope of a grant it extends.
+async function boundGrantsEnabled(tx,db){
+ const config=await tx.get(db.doc('security_controls/abuse_limits'));
+ return config.data()?.boundMediaGrants===true;
+}
+
+function reserveUploadGrant(tx,snapshot,binding,expiresAt,now,{legacyRetry=false}={}){
+ const state=assertObjectWritable(snapshot);
+ if(state?.completedUploadGeneration)throw Object.assign(Error('already-exists'),{code:'already-exists'});
+ if((state?.uploadUntil||0)>now){
+  if(state.uploadBinding===binding&&state.uploadUntil===expiresAt)return;
+  // Keep the original barrier on a valid old ticket. Its historical scope cannot be inferred.
+  if(legacyRetry&&!state.uploadBinding&&state.uploadUntil>=expiresAt)return;
+  fail('upload_path_reserved');
+ }
+ tx.set(snapshot.ref,{state:'open',uploadUntil:expiresAt,uploadBinding:binding},{merge:true});
+}
+
+function releaseUploadGrant(tx,snapshot,{binding,expiresAt,generation}){
+ const state=snapshot.data();
+ if(state?.state==='open'&&state.uploadBinding===binding&&state.uploadUntil===expiresAt){
+  tx.update(snapshot.ref,{uploadUntil:0,uploadBinding:null,completedUploadGeneration:generation});
+ }
 }
 
 function sameDeletion(state,proof){
@@ -43,7 +74,10 @@ function claimObjectDeletion(tx,snapshot,proof){
   if(!before||!['fenced','deleting','removed'].includes(before.state)||!sameDeletion(before,proof))fail('object_generation_changed');
   return before;
  }
- const retryAt=Math.max(before?.referenceUntil||0,before?.uploadUntil||0);
+ // The coordinator has already frozen this exact parent and Firestore refuses
+ // updates to it. Other records and legacy/mixed grants still keep their fence.
+ const referenceUntil=proof.frozenParentPath&&before?.referenceParent===proof.frozenParentPath?0:before?.referenceUntil||0;
+ const retryAt=Math.max(referenceUntil,before?.uploadUntil||0);
  if(retryAt>now){
   const reason=retryAt===(before?.uploadUntil||0)?'pending_upload_grant':'pending_reference_grant';
   throw Object.assign(Error(reason),{reason,retryAt,code:'failed-precondition'});
@@ -76,4 +110,4 @@ async function assertReferencedObjectsWritable(tx,db,data){
  for(const state of states)assertObjectWritable(state);
 }
 
-module.exports={assertReferencedObjectsWritable,isObjectFencePath,objectStateRef,assertObjectWritable,reserveObjectGrant,claimObjectDeletion,armObjectDeletion,finishObjectDeletion};
+module.exports={assertReferencedObjectsWritable,isObjectFencePath,objectStateRef,assertObjectWritable,reserveObjectGrant,boundGrantsEnabled,reserveUploadGrant,releaseUploadGrant,claimObjectDeletion,armObjectDeletion,finishObjectDeletion};

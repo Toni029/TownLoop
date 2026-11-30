@@ -3,13 +3,14 @@ const { createHash, randomUUID } = require('node:crypto');
 const { budget } = require('./abuseLimits.cjs');
 const { approved } = require('./inbox-policy.cjs');
 const { assertReferenceWritesAllowed } = require('./referenceWriteBarrier.cjs');
-const { isObjectFencePath, objectStateRef, assertObjectWritable, reserveObjectGrant } = require('./mediaObjectCoordination.cjs');
+const { isObjectFencePath, objectStateRef, assertObjectWritable, reserveObjectGrant, boundGrantsEnabled, reserveUploadGrant, releaseUploadGrant } = require('./mediaObjectCoordination.cjs');
 const { ms } = require('./abusePolicy.cjs');
 const TTL_MS = 60 * 60 * 1000;
 const MAX_BYTES = 25 * 1024 * 1024;
 const CORE_METADATA = ['uploadedBy', 'recordId', 'collection', 'securityVersion'];
 const reservationId = (uid, path) => createHash('sha256').update(JSON.stringify([uid, path])).digest('hex');
 const fail = code => { throw Error(code); };
+const uploadBinding = (id, parentGeneration) => id + ':' + parentGeneration;
 function uploadInput(uid, data) {
   if (typeof uid !== 'string' || !uid || uid.includes('/') || uid.length > 128) fail('unauthenticated');
   const { path, bytes, contentType, metadata } = data || {};
@@ -63,6 +64,10 @@ async function issue(db, uid, data, { now = Date.now() } = {}) {
     const generation = parent.data().mediaUploadGeneration;
     if (generation !== undefined && (typeof generation !== 'string' || !/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(generation))) fail('failed-precondition');
     const parentGeneration = generation || freshGeneration;
+    const bound=await boundGrantsEnabled(tx,db);
+    const reserve=(expiresAt,legacyRetry=false)=>bound
+      ? reserveUploadGrant(tx,object,uploadBinding(id,parentGeneration),expiresAt,now,{legacyRetry})
+      : reserveObjectGrant(tx,object,'upload',expiresAt,now);
     if (existing && typeof generation === 'string' && existing.parentGeneration === generation && ms(existing.expiresAt) > now) {
       if (!sameUpload(existing, input)) fail('failed-precondition');
       if (existing.status !== 'issued') fail('already-exists');
@@ -71,14 +76,14 @@ async function issue(db, uid, data, { now = Date.now() } = {}) {
       // Restore a missing projection only within the same server-owned parent generation.
       // A deleted/recreated parent must pay for a new reservation even for the same path.
       if (!projection) tx.update(parentRef, { mediaUploadTickets: { ...liveTickets(parent.data().mediaUploadTickets, now), [id]: existing } });
-      reserveObjectGrant(tx,object,'upload',ms(existing.expiresAt),now);
+      reserve(ms(existing.expiresAt),true);
       return { reservationId: id, expiresAt: ms(existing.expiresAt) };
     }
     const apply = await budget(tx, db, uid, 'media', id, now, input.bytes);
     const retained = liveTickets(uploads, now);
     const expiresAt = now + TTL_MS;
     retained[id] = { ...input, parentGeneration, status: 'issued', issuedAt: new Date(now), expiresAt: new Date(expiresAt) };
-    reserveObjectGrant(tx,object,'upload',expiresAt,now);
+    reserve(expiresAt);
     apply();
     // update replaces the map, actually removing expired entries instead of recursively merging them.
     tx.update(quotaRef, { uploads: retained });
@@ -114,7 +119,12 @@ async function finalized(db, object, { bucket, now = Date.now() } = {}) {
     const parent = parentSnapshot.data(), projection = parent?.mediaUploadTickets?.[id];
     const complete = ticket.status === 'complete' ? ticket : { ...ticket, status: 'complete', generation: String(object.generation), completedAt: new Date(now) };
     if (ticket.status === 'issued') tx.update(ref, { uploads: { ...old.uploads, [id]: complete } });
-    if (parentSnapshot.exists && parent.mediaUploadGeneration === ticket.parentGeneration && projection?.status === 'issued' && sameTicket(projection, ticket)) {
+    const matchingParent=parentSnapshot.exists && parent.mediaUploadGeneration===ticket.parentGeneration;
+    const matchingProjection=projection?.status==='issued'&&sameTicket(projection,ticket);
+    if(matchingParent&&(!projection||matchingProjection)){
+      releaseUploadGrant(tx,objectState,{binding:uploadBinding(id,ticket.parentGeneration),expiresAt:ms(ticket.expiresAt),generation:String(object.generation)});
+    }
+    if (matchingParent && matchingProjection) {
       const remaining = { ...parent.mediaUploadTickets };
       delete remaining[id];
       tx.update(parentRef, { mediaUploadTickets: remaining });

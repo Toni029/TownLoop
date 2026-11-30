@@ -114,10 +114,10 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
          manifest.some(file=>!file.name.startsWith(FOLDERS[collection]+'/')))deny('failed-precondition');
       manifest=manifest.map(({name,generation,metageneration})=>({name,generation,metageneration}));
       await db.runTransaction(async tx=>{
-        await load(tx,lease);
+        const {parent}=await load(tx,lease);
         const files=await Promise.all(manifest.map(file=>tx.get(objectStateRef(db,file.name))));
         for(const [index,file] of manifest.entries()){
-          claimObjectDeletion(tx,files[index],{...file,jobId,now:Date.now()});
+          claimObjectDeletion(tx,files[index],{...file,jobId,now:Date.now(),frozenParentPath:parent.ref.path});
         }
         tx.update(job,{manifest});
       });

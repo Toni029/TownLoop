@@ -1,5 +1,5 @@
 'use strict';
-// Prepared scoped exports only. Not imported by index.cjs; deployment requires separate approval.
+// Upload reservation and Storage finalization exports.
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onObjectFinalized } = require('firebase-functions/v2/storage');
 const { getFirestore } = require('firebase-admin/firestore');
@@ -16,8 +16,12 @@ exports.issueMediaUpload = onCall({ ...options, enforceAppCheck: false }, async 
     return await issueAuthenticated(getFirestore(), uid => getAuth().getUser(uid), request);
   } catch (error) {
     const candidate = error.code || error.message;
-    const code = ['unauthenticated', 'permission-denied', 'invalid-argument', 'failed-precondition', 'already-exists', 'resource-exhausted'].includes(candidate) ? candidate : 'internal';
-    throw new HttpsError(code, code === 'resource-exhausted' ? 'Please wait before uploading more files.' : 'Unable to authorize this attachment.');
+    const code = ['unauthenticated', 'permission-denied', 'invalid-argument', 'failed-precondition', 'already-exists', 'resource-exhausted', 'unavailable'].includes(candidate) ? candidate : 'internal';
+    const stage=request.data?.action==='authorizeReferences'?'publish':'reserve';
+    const safeReasons=['attachment_metadata_unavailable','attachment_ownership_mismatch','attachment_parent_changed','object_fenced','upload_path_reserved'];
+    require('firebase-functions/logger').warn('Media authorization rejected',{stage,code,...(safeReasons.includes(error.reason)?{reason:error.reason}:{})});
+    throw new HttpsError(code, code === 'resource-exhausted' ? 'Please wait before uploading more files.' :
+      code === 'unavailable' ? 'Attachment verification is temporarily unavailable. Retry to continue.' : 'Unable to authorize this attachment.');
   }
 });
 exports.completeMediaUpload = onObjectFinalized({ ...options, region:'us-east1', bucket: MEDIA_BUCKET, retry: true }, async event => {

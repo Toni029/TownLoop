@@ -5,6 +5,7 @@ const { issue, issueAuthenticated, finalized, reservationId, TTL_MS } = require(
 const NOW = 1800000000000, BUCKET = 'fixture.firebasestorage.app';
 function fixture() {
  const records = new Map([
+  ['security_controls/abuse_limits', {boundMediaGrants:true}],
   ['users/resident', {role:'resident',approved:true}], ['users/other', {role:'resident',approved:true}],
   ['users/admin', {role:'admin',approved:true}], ['users/vip', {role:'vip',approved:true}], ['users/crew', {role:'crew',approved:true}],
   ['discussion_feed/post', {userId:'resident',storageDraft:false}], ['posts/legacy', {authorId:'resident',storageDraft:false}],
@@ -198,18 +199,25 @@ test('parent generation is server-generated, persisted across retries and bound 
  assert.match(generation,/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);assert.equal(h.ticket(ticket.reservationId).parentGeneration,generation);
  await h.call();assert.equal(h.records.get('discussion_feed/post').mediaUploadGeneration,generation);assert.equal(h.records.get('safety_limits/resident').activity.media.windowCount,1);
 });
-test('deleted/recreated parent cannot reuse a free pending ticket even with identical UID/path/dimensions',async()=>{
+test('a recreated parent must use a fresh path while the old resumable upload can still finish',async()=>{
  const h=fixture(),ticket=await h.call(),oldGeneration=h.ticket(ticket.reservationId).parentGeneration;
  h.records.set('discussion_feed/post',{userId:'resident',storageDraft:false});
- await h.call('resident',h.data(),NOW+10);const current=h.ticket(ticket.reservationId);
- assert.notEqual(current.parentGeneration,oldGeneration);assert.equal(h.records.get('safety_limits/resident').activity.media.windowCount,2);assert.equal(current.issuedAt.getTime(),NOW+10);
- assert.deepEqual(h.records.get('discussion_feed/post').mediaUploadTickets[ticket.reservationId],current);
- assert.equal(await finalized(h.db,object(h.data(),ticket.reservationId),{bucket:BUCKET}),false);
+ await assert.rejects(h.call('resident',h.data(),NOW+10),{reason:'upload_path_reserved'});
+ const next=await h.call('resident',h.data({path:'feed/fresh-object.jpg'}),NOW+10);const current=h.ticket(next.reservationId);
+ assert.notEqual(current.parentGeneration,oldGeneration);
+ assert.equal(h.records.get('safety_limits/resident').activity.media.windowCount,2);
+ assert.deepEqual(h.records.get('discussion_feed/post').mediaUploadTickets[next.reservationId],current);
+ assert.equal(await finalized(h.db,object(h.data(),ticket.reservationId),{bucket:BUCKET}),true);
+ assert.equal(h.records.get('discussion_feed/post').mediaUploadTickets[ticket.reservationId],undefined);
+ const path=require('./mediaObjectCoordination.cjs').objectStateRef(h.db,h.data().path).path;
+ assert.equal(h.records.get(path).uploadUntil,ticket.expiresAt);
 });
-test('missing parent generation forces a new charge even when an old projection was copied back',async()=>{
+test('a copied old projection cannot authorize reuse by a parent with no generation',async()=>{
  const h=fixture(),ticket=await h.call(),old=structuredClone(h.records.get('discussion_feed/post'));delete old.mediaUploadGeneration;h.records.set('discussion_feed/post',old);
- const oldGeneration=h.ticket(ticket.reservationId).parentGeneration;await h.call('resident',h.data(),NOW+5);
- assert.notEqual(h.ticket(ticket.reservationId).parentGeneration,oldGeneration);assert.equal(h.records.get('safety_limits/resident').activity.media.windowCount,2);
+ const oldGeneration=h.ticket(ticket.reservationId).parentGeneration;
+ await assert.rejects(h.call('resident',h.data(),NOW+5),{reason:'upload_path_reserved'});
+ const next=await h.call('resident',h.data({path:'feed/fresh-projection.jpg'}),NOW+5);
+ assert.notEqual(h.ticket(next.reservationId).parentGeneration,oldGeneration);
 });
 test('finalizer does not project into a recreated parent with a different generation',async()=>{
  const h=fixture(),ticket=await h.call(),old=h.ticket(ticket.reservationId);
@@ -235,4 +243,32 @@ test('a record removal in progress denies new upload reservations without freezi
   assert.ok((await h.call('resident',h.data({
     path:'feed/second.jpg',metadata:{...h.data().metadata,recordId:'second'},
   }))).reservationId);
+});
+
+test('completed upload releases only its own bound object hold and never grants the path again', async () => {
+ const h=fixture(),upload=h.data(),ticket=await h.call();
+ const path=require('./mediaObjectCoordination.cjs').objectStateRef(h.db,upload.path).path;
+ assert.equal(h.records.get(path).uploadUntil,ticket.expiresAt);
+ assert.equal(await finalized(h.db,object(upload,ticket.reservationId),{bucket:BUCKET,now:NOW+20}),true);
+ assert.equal(h.records.get(path).uploadUntil,0);
+ assert.equal(await finalized(h.db,object(upload,ticket.reservationId),{bucket:BUCKET,now:NOW+30}),true);
+ await assert.rejects(h.call('resident',upload,NOW+TTL_MS+10),/already-exists/);
+});
+
+test('concurrent reservations cannot authorize another owner or parent on the same live path', async () => {
+ const h=fixture(),upload=h.data();
+ h.records.set('discussion_feed/foreign',{userId:'other',storageDraft:false});
+ const proposals=[h.call(),h.call('other',{...upload,metadata:{...upload.metadata,uploadedBy:'other',recordId:'foreign'}})];
+ assert.equal((await Promise.allSettled(proposals)).filter(entry=>entry.status==='fulfilled').length,1);
+});
+
+test('legacy upload protection remains in effect until its original deadline',async()=>{
+ const h=fixture(),upload=h.data(),config=h.records.get('security_controls/abuse_limits');
+ config.boundMediaGrants=false;
+ const ticket=await h.call();
+ h.records.get('security_controls/abuse_limits').boundMediaGrants=true;
+ await h.call('resident',upload,NOW+10);
+ await finalized(h.db,object(upload,ticket.reservationId),{bucket:BUCKET,now:NOW+20});
+ const path=require('./mediaObjectCoordination.cjs').objectStateRef(h.db,upload.path).path;
+ assert.equal(h.records.get(path).uploadUntil,ticket.expiresAt);
 });

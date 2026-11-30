@@ -461,3 +461,47 @@ test('without complete production writer enforcement, the worker holds even a pr
  assert.equal((await bucket.file(path).exists())[0],true);
  assert.equal((await objectStateRef(db,path).get()).exists,false);
 });
+
+test('a frozen parent can use its own reference grant; unknown and cross-parent grants still block',async()=>{
+ const now=Date.now(),own='discussion_feed/scope-test';
+ const grantFor=(path,parent)=>db.runTransaction(async tx=>{
+  const row=await tx.get(objectStateRef(db,path));
+  reserveObjectGrant(tx,row,'reference',now+60_000,now,parent);
+ });
+ await grantFor('feed/scoped-release.jpg',own);
+ await assert.rejects(claim(target('feed/scoped-release.jpg',{now})),{reason:'pending_reference_grant'});
+ assert.equal((await claim(target('feed/scoped-release.jpg',{now,frozenParentPath:own}))).state,'fenced');
+ for(const [suffix,parent] of [['mixed','discussion_feed/other'],['legacy',undefined]]){
+  const path='feed/scoped-'+suffix+'.jpg';
+  await grantFor(path,parent);
+  await grantFor(path,own);
+  await assert.rejects(claim(target(path,{now,frozenParentPath:own})),{reason:'pending_reference_grant'});
+ }
+});
+
+test('attachment authorization tolerates the finalizer changing only the server upload receipt',async()=>{
+ const {authorizeReferences,BUCKET}=require('./recordMediaOwnership.cjs');
+ const uid='reference-finalization-author',id='reference-finalization-record';
+ const parent=db.doc('marketplace_posts/'+id);
+ await db.doc('security_controls/abuse_limits').set({boundMediaGrants:true},{merge:true});
+ await db.doc('users/'+uid).set({approved:true,role:'resident'});
+ await parent.set({userId:uid,storageDraft:false});
+ const path='marketplace/finalization-race.jpg', bytes=4,contentType='image/jpeg';
+ const metadata={collection:'marketplace_posts',recordId:id,uploadedBy:uid,securityVersion:'1'};
+ const ticket=await issue(db,uid,{path,bytes,contentType,metadata});
+ const file={bucket:BUCKET,name:path,size:String(bytes),contentType,generation:'100',metageneration:'1',
+  timeCreated:new Date().toISOString(),metadata:{...metadata,quotaReservation:ticket.reservationId}};
+ await db.doc('deletion_policies/media').set({
+  ownerApproved:true,approvalReference:'fixture',trustedUploadsAfter:new Date(Date.now()-86_400_000),
+  storageRulesSha256:require('./deletionMediaProvenance.json').storageRulesSha256,
+  collections:{marketplace_posts:{action:'delete_linked_media_on_parent_deletion',reason:'fixture'}},
+ },{merge:true});
+ const storage={name:BUCKET,file:()=>({getMetadata:async()=>{
+  assert.equal(await finalized(db,file,{bucket:BUCKET}),true);
+  return [file];
+ }})};
+ assert.deepEqual(await authorizeReferences(db,storage,uid,{
+  collection:'marketplace_posts',recordId:id,media:[{type:'image',url:'gs://'+BUCKET+'/'+path}],
+ }),{authorized:true});
+ assert.equal((await objectStateRef(db,path).get()).get('uploadUntil'),0);
+});
