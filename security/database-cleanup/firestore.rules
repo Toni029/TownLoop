@@ -20,17 +20,17 @@ service cloud.firestore {
     function databaseCleanupWriteAllowed() {
       let rootCollection = request.path[3];
       let rootId = request.path[4];
+      let control = get(/databases/$(database)/documents/database_cleanup_control/active);
+      let cleanup = control == null ? {} : control.data;
       return
         (!(rootCollection in ['work_orders','discussion_feed','posts','marketplace_posts','marketItems']) ||
           !(request.method in ['create','update']) ||
           (request.method == 'create' ? !request.resource.data.keys().hasAny(['databaseCleanupLock']) :
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['databaseCleanupLock']))) &&
-        (!exists(/databases/$(database)/documents/database_cleanup_control/active) ||
-        get(/databases/$(database)/documents/database_cleanup_control/active).data.get('referenceWritesBlocked', false) != true) &&
+        cleanup.get('referenceWritesBlocked', false) != true &&
         (!(rootCollection in ['work_orders', 'discussion_feed', 'posts', 'marketplace_posts',
           'marketItems', 'marketplace_chats', 'newsletters', 'community_events', 'community_highlights', 'newsletter_analysis_jobs']) ||
-        ((!exists(/databases/$(database)/documents/database_cleanup_control/active) ||
-          !(rootCollection in get(/databases/$(database)/documents/database_cleanup_control/active).data.get('collections', []))) &&
+        (!(rootCollection in cleanup.get('collections', [])) &&
          (rootCollection in ['community_events', 'community_highlights'] ? databaseCleanupDerivedWriteAllowed() :
           (!exists(/databases/$(database)/documents/database_cleanup_fences/$(rootCollection)/records/$(rootId)) ||
           (request.path == /databases/$(database)/documents/newsletters/current &&
@@ -54,9 +54,12 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
 
+    function validApprovedProfile(profile) {
+      return profile.approved == true && profile.get('deletionPending', false) == false &&
+        profile.role in ['resident', 'admin', 'vip', 'crew'];
+    }
     function isApproved() {
-      return isSignedIn() && currentProfile().approved == true && currentProfile().get('deletionPending', false) == false &&
-        currentProfile().role in ['resident', 'admin', 'vip', 'crew'];
+      return isSignedIn() && validApprovedProfile(currentProfile());
     }
 
     function isManager() {
@@ -201,11 +204,16 @@ service cloud.firestore {
         changedText(old, next, 'price') && changedText(old, next, 'timeAgo') &&
         next.get('sold', false) is bool && next.get('claimed', false) is bool;
     }
+    function newSocialText(data) {
+      return directlyWritableText(data.title + '\n' + data.get('content', '') + '\n' + data.get('description', '') +
+        '\n' + data.get('tag', '') + '\n' + data.get('price', '') + '\n' + data.get('timeAgo', ''));
+    }
     function socialNew(data, legacy, market) {
       return data.keys().hasOnly(['storageDraft', 'userId', 'authorId', 'uid', 'createdAt',
         'title', 'author', 'authorAvatar', 'authorEmail', 'unit', 'media', 'mediaUrl', 'comments',
-        'timeAgo', 'content', 'tag', 'likes', 'likedBy', 'description', 'price', 'sold', 'claimed']) &&
-        published(data) && socialOwner(data, legacy) && socialText({}, data) &&
+        'timeAgo', 'content', 'tag', 'likes', 'likedBy', 'description', 'price', 'sold', 'claimed',
+        'mediaUploadGeneration', 'mediaUploadTickets']) &&
+        published(data) && socialOwner(data, legacy) && newSocialText(data) &&
         data.get('userId', request.auth.uid) == request.auth.uid &&
         data.get('authorId', request.auth.uid) == request.auth.uid && data.get('uid', request.auth.uid) == request.auth.uid &&
         data.createdAt == request.time &&
@@ -216,7 +224,8 @@ service cloud.firestore {
         data.authorAvatar == socialAvatar() && directlyWritableText(data.authorAvatar) &&
         data.get('authorEmail', '') == '' && data.get('unit', '') == 'TownLoop Resident' &&
         data.comments == [] && !data.keys().hasAny(['storageDraftExpiresAt']) &&
-        (market ? (data.get('sold', false) == false && data.get('claimed', false) == false) :
+        data.get('sold', false) == false && data.get('claimed', false) == false &&
+        (market ||
           (data.likes == 0 && data.get('likedBy', {}) == {}));
     }
     // Optional direct-reply metadata; existing comment shape is unchanged.
@@ -325,10 +334,9 @@ service cloud.firestore {
       allow delete: if false; // Secure removal uses the authenticated backend.
     }
     function unallocatedOrder(orderId) {
-      return !exists(/databases/$(database)/documents/work_orders/$(orderId)) ||
-        (get(/databases/$(database)/documents/work_orders/$(orderId)).data.get('storageDraft', false) == true &&
-         get(/databases/$(database)/documents/work_orders/$(orderId)).data.userId == request.auth.uid &&
-         !get(/databases/$(database)/documents/work_orders/$(orderId)).data.keys().hasAny(['ticketNumber', 'code']));
+      let prior = get(/databases/$(database)/documents/work_orders/$(orderId));
+      return prior == null || (prior.data.get('storageDraft', false) == true &&
+        prior.data.userId == request.auth.uid && !prior.data.keys().hasAny(['ticketNumber', 'code']));
     }
     // Counter updates must be paired atomically with the submitting resident's new ticket.
     match /counters/work_orders {
@@ -365,26 +373,34 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/work_order_numbers/$(string(request.resource.data.lastNumber))).data.orderId == request.resource.data.orderId &&
           fourDigitTicket(request.resource.data.orderId, request.resource.data.lastNumber))));
     }
+    function validNumberReservation(number, orderId) {
+      let counter = getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data;
+      return counter.orderId == orderId && string(counter.lastNumber) == number &&
+        fourDigitTicket(orderId, counter.lastNumber);
+    }
     match /work_order_numbers/{number} {
       allow read: if isApproved();
-      allow create: if databaseCleanupWriteAllowed() && (isApproved() && number.matches('^[1-9][0-9]{3}$') &&
+      allow create: if databaseCleanupWriteAllowed() && isApproved() && number.matches('^[1-9][0-9]{3}$') &&
         request.resource.data.keys().hasOnly(['orderId']) && request.resource.data.orderId is string &&
-        getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data.orderId == request.resource.data.orderId &&
-        string(getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data.lastNumber) == number &&
-        fourDigitTicket(request.resource.data.orderId, getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data.lastNumber));
+        validNumberReservation(number, request.resource.data.orderId);
       // Reservations are permanent, even after a ticket is removed.
+    }
+    function allocatedFourDigitTicket(orderId, number) {
+      let counter = getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data;
+      let reservation = /databases/$(database)/documents/work_order_numbers/$(string(number));
+      return counter.orderId == orderId && counter.lastNumber == number &&
+        !exists(reservation) && getAfter(reservation).data.orderId == orderId;
+    }
+    function allocatedLegacyTicket(orderId, number) {
+      let counter = getAfter(/databases/$(database)/documents/counters/work_orders).data;
+      return counter.orderId == orderId && counter.lastNumber == number;
     }
     function allocatedTicket(orderId) {
       let number = request.resource.data.ticketNumber;
       return number is int &&
         ((number >= 1000 && number <= 9999 && request.resource.data.code == string(number) &&
-          getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data.orderId == orderId &&
-          getAfter(/databases/$(database)/documents/counters/work_orders_four_digit).data.lastNumber == number &&
-          !exists(/databases/$(database)/documents/work_order_numbers/$(string(number))) &&
-          getAfter(/databases/$(database)/documents/work_order_numbers/$(string(number))).data.orderId == orderId) ||
-         (number >= 10000 && request.resource.data.code == 'WO-' + string(number) &&
-          getAfter(/databases/$(database)/documents/counters/work_orders).data.orderId == orderId &&
-          getAfter(/databases/$(database)/documents/counters/work_orders).data.lastNumber == number));
+          allocatedFourDigitTicket(orderId, number)) ||
+         (number >= 10000 && request.resource.data.code == 'WO-' + string(number) && allocatedLegacyTicket(orderId, number)));
     }
 
     // A revision replaces only the original crew member's resolution, retaining prior text.
@@ -537,22 +553,21 @@ service cloud.firestore {
     }
 
     function validPublishedOrder(orderId) {
-      return request.resource.data.userId == request.auth.uid && published(request.resource.data) && allocatedTicket(orderId) &&
-        request.resource.data.status == 'Queued' &&
-        request.resource.data.keys().hasOnly([
+      let item = request.resource.data;
+      return item.userId == request.auth.uid && published(item) && allocatedTicket(orderId) &&
+        item.status == 'Queued' &&
+        item.keys().hasOnly([
           'userId', 'storageDraft', 'ticketNumber', 'code', 'createdAt', 'title', 'description',
           'category', 'categoryEmoji', 'photos', 'photoUrl', 'unit', 'userName', 'userEmail',
           'status', 'statusNote', 'placeInLine', 'aheadCount', 'comments', 'timeAgo',
           'mediaUploadGeneration', 'mediaUploadTickets'
-        ]) && request.resource.data.createdAt == request.time &&
-        request.resource.data.get('comments', []) == [] &&
-        request.resource.data.get('placeInLine', 1) is int && request.resource.data.get('aheadCount', 0) is int &&
-        orderRequestText({}, request.resource.data) &&
-        directlyWritableText(request.resource.data.get('unit', '')) &&
-        directlyWritableText(request.resource.data.get('userName', '')) &&
-        directlyWritableText(request.resource.data.get('userEmail', '')) &&
-        directlyWritableText(request.resource.data.get('statusNote', '')) &&
-        directlyWritableText(request.resource.data.get('timeAgo', ''));
+        ]) && item.createdAt == request.time &&
+        item.get('comments', []) == [] &&
+        item.get('placeInLine', 1) is int && item.get('aheadCount', 0) is int &&
+        directlyWritableText(item.get('title', '') + '\n' + item.get('description', '') +
+          '\n' + item.get('category', '') + '\n' + item.get('categoryEmoji', '') +
+          '\n' + item.get('unit', '') + '\n' + item.get('userName', '') + '\n' + item.get('userEmail', '') +
+          '\n' + item.get('statusNote', '') + '\n' + item.get('timeAgo', ''));
     }
     match /work_orders/{orderId} {
       allow get: if isApproved() && (!exists(/databases/$(database)/documents/work_orders/$(orderId)) ||
@@ -826,7 +841,8 @@ match /newsletters/{newsletterId} {
     }
     function quotaProof(scope, target) {
       let path = /databases/$(database)/documents/safety_limits/$(request.auth.uid);
-      let before = exists(path) ? get(path).data.get('activity',{}).get(scope,{}) : {};
+      let prior = get(path);
+      let before = prior == null ? {} : prior.data.get('activity',{}).get(scope,{});
       let after = getAfter(path).data;
       return after.activityScope == scope && after.activity[scope].target == target && after.activity[scope].lastAt == request.time && after.activity[scope] != before;
     }
@@ -1095,8 +1111,7 @@ match /newsletters/{newsletterId} {
     }
 
     match /{document=**} {
-      allow read: if false;
-      allow write: if databaseCleanupWriteAllowed() && (false);
+      allow read, write: if false;
     }
     // Additive Stage A rules. Server-only writes; queries must include the caller's epoch key.
     function groupApproved() {

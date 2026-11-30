@@ -2,6 +2,8 @@ const {assertReferencedObjectsWritable}=require('./mediaObjectCoordination.cjs')
 const {assertReferenceWritesAllowed}=require('./referenceWriteBarrier.cjs');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { getAuth } = require('firebase-admin/auth');
+const { getApps, initializeApp } = require('firebase-admin/app');
+if (!getApps().length) initializeApp();
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { approved, manager, id, reportInput, reportKey, followupReportKey, reportTarget } = require('./safetyPolicy.cjs');
 const database = process.env.TOWNLOOP_FIRESTORE_DATABASE_ID || '(default)';

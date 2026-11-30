@@ -1,8 +1,9 @@
 'use strict';
-const PINS=Object.freeze({project:'cc-livingcommunity-app',database:'(default)',namedDatabase:'ai-studio-cclivingv27-5fc1a0f6-cd75-4964-8c9e-e219a265f7bb',bucket:'cc-livingcommunity-app.firebasestorage.app',defaultRulesSha256:'1f3734e5e9c0b508db0c91062139a57e87c5f41457b3d09467719c84f188c276',namedRulesSha256:'8493ef2624b905208328f9ac7116dfe59e8349b1d24a8c3aa0883ceabd0da02d',storageRulesSha256:'b844e570c4e44c8abb8961d934bf3d8393ae97b3ae2408d5cf7828dcb80f80b5'});
+const PINS=Object.freeze({project:'cc-livingcommunity-app',database:'(default)',namedDatabase:'ai-studio-cclivingv27-5fc1a0f6-cd75-4964-8c9e-e219a265f7bb',bucket:'cc-livingcommunity-app.firebasestorage.app',defaultRulesSha256:'5201f4a0cac5c587d6d96d251d79c8503b99e6761aa175d0d31b9877a8154e20',namedRulesSha256:'8493ef2624b905208328f9ac7116dfe59e8349b1d24a8c3aa0883ceabd0da02d',storageRulesSha256:'b844e570c4e44c8abb8961d934bf3d8393ae97b3ae2408d5cf7828dcb80f80b5'});
 // Permit staging and rollback to the exact previous release. The receipt still
 // selects one deployed hash and all other scope pins must match exactly.
-const PREVIOUS_DEFAULT_RULES_SHA256=new Set(['131cd432198c5d70c331480658d0409b7c21f3b78fe73fe965eab4245bc79bc6',
+const PREVIOUS_DEFAULT_RULES_SHA256=new Set(['1f3734e5e9c0b508db0c91062139a57e87c5f41457b3d09467719c84f188c276',
+ '131cd432198c5d70c331480658d0409b7c21f3b78fe73fe965eab4245bc79bc6',
  '8d105d51885783e5b98993ca185d0ac968abf4d1eb423f53d78710e78dcc9047']);
 function validatePolicy(policy){
  return policy?.ownerApproved===true&&policy.version===3&&policy.accountCoordinationVersion===1&&

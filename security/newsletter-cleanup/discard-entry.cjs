@@ -8,6 +8,7 @@ const {createHash}=require('node:crypto');
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
 const {purgeDraft}=require('./newsletterDraftCleanup.cjs');
 const VERIFIED_DEFAULT_RULES=new Set([
+ '5201f4a0cac5c587d6d96d251d79c8503b99e6761aa175d0d31b9877a8154e20',
  '1f3734e5e9c0b508db0c91062139a57e87c5f41457b3d09467719c84f188c276',
  '8d105d51885783e5b98993ca185d0ac968abf4d1eb423f53d78710e78dcc9047',
  '131cd432198c5d70c331480658d0409b7c21f3b78fe73fe965eab4245bc79bc6',

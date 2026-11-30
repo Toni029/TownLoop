@@ -167,3 +167,9 @@ Android Production group `9c304204-db6e-4e1b-b348-6cb79bad862a` contains update 
 | `61a9b06aa311` (Work Order) | `1789916830998146` / `1` | Existing quarantine remains. No verified live reference, parent, matching grant, generation receipt or approved disposition found. Firebase download token is present. An authorized office custodian must record the quarantine disposition and validate restricted evidence access before approving revocation of this exact generation. |
 
 No direct production download was performed. Designated evidence-custodian access has not been verified. Existing privileged Cloud Storage access is the administrative route to evaluate; a token-bearing URL cannot serve as restricted access.
+
+### November 29 production write hotfix
+
+Firestore ruleset `e4052e8f-6f88-40b8-9075-369b6aaf089b` restores publishing drafts that preserve server-owned upload metadata and shortens repeated reads and validation in Work Order allocation. Attachment authorization and quota checks still apply. The shared rules cleanup barrier preserves the same control and per-record fences. The standalone moderation wrapper now initializes Firebase Admin.
+
+Both compatibility receipts match the new ruleset. Production smoke tests exercised approved disposable Resident, Admin, VIP, and Crew identities. Text posts and listings, Discussion comments and replies, supported Work Order creation, Crew notes, Inbox sends and replies, Marketplace inquiries and replies, authorized media upload and publication, and old-client direct-delete rejection passed. Publication and deletion checks used disposable data. The account-deletion and Work Order retention schedules remained enabled. The current Android runtime and OTA are unchanged.
