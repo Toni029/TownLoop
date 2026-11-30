@@ -1,5 +1,6 @@
 'use strict';
 
+const {count}=require('./secureRemovalMetrics.cjs');
 const TOKEN_KEY = 'firebaseStorageDownloadTokens';
 const hasDownloadToken = metadata => Boolean(metadata?.metadata?.[TOKEN_KEY]);
 
@@ -17,10 +18,11 @@ function hold(metadata) {
 // The caller must verify detachment (or exclusive ownership and authorization for
 // removal) before supplying this evidence. This method never deletes the object.
 // Do not supply a generation-qualified File: preconditions must target the live object.
-async function revokeVerifiedToken(file, expected) {
+async function revokeVerifiedToken(file, expected, trace) {
   if (!expected || file.generation != null || file.name !== expected.name ||
       !/^[1-9]\d*$/.test(expected.generation) || !/^[1-9]\d*$/.test(expected.metageneration)) throw precondition();
 
+  count(trace,'storageMetadataReads');
   const [before] = await file.getMetadata();
   if (before.name !== expected.name || before.generation !== expected.generation || hold(before)) throw precondition();
   if (!hasDownloadToken(before)) return 'already_revoked';
@@ -28,6 +30,7 @@ async function revokeVerifiedToken(file, expected) {
 
   let patchCode;
   try {
+    count(trace,'storageMetadataWrites');
     await file.setMetadata({metadata: {[TOKEN_KEY]: null}}, {
       ifGenerationMatch: expected.generation,
       ifMetagenerationMatch: expected.metageneration,
@@ -37,6 +40,7 @@ async function revokeVerifiedToken(file, expected) {
   }
 
   // A timeout can occur after Storage committed the metadata change.
+  count(trace,'storageMetadataReads');
   const [after] = await file.getMetadata();
   if (after.name !== expected.name || after.generation !== expected.generation || hold(after)) throw precondition();
   if (hasDownloadToken(after)) {

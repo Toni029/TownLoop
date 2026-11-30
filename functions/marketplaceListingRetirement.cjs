@@ -1,4 +1,5 @@
 // Listing previews are disposable; private chat messages and attachments are not.
+const {firestore}=require('./secureRemovalMetrics.cjs');
 const {FieldValue}=require('firebase-admin/firestore');
 async function retireListingPreviews(db,recordId,{allowExisting=false}={}){
  let cursor;
@@ -23,7 +24,7 @@ async function retireListingPreviews(db,recordId,{allowExisting=false}={}){
 }
 // Clear only an authoritative listing thumbnail while the listing is fenced.
 // The ordinary delete trigger will mark the listing deleted after commit.
-async function retireFencedListingThumbnail(db,parent,name){
+async function retireFencedListingThumbnail(db,parent,name,trace){
  const {canonicalPath}=require('./databaseCleanupStorage.cjs');
  const {marketplaceBinding}=require('./databaseCleanupMarketplace.cjs');
  const {protectedRecord}=require('./databaseCleanup.cjs');
@@ -33,7 +34,7 @@ async function retireFencedListingThumbnail(db,parent,name){
  for(let page=0;page<20;page++){
   let query=db.collection('marketplace_chats').where('itemId','==',parent.id).orderBy('__name__').limit(100);
   if(cursor)query=query.startAfter(cursor);
-  const rows=await query.get();
+  const rows=await firestore(trace,()=>query.get());
   for(const row of rows.docs){
    if(canonicalPath(row.get('itemMediaUrl'))!==name)continue;
    await db.runTransaction(async tx=>{

@@ -1,4 +1,5 @@
 // Exact per-record attachment authorization using the existing upload callable and immutable Storage metadata.
+const {count,firestore:readFirestore}=require('./secureRemovalMetrics.cjs');
 const {canonicalPath,references}=require('./databaseCleanupStorage.cjs');
 const {trustedMedia}=require('./mediaCleanupPolicy.cjs');
 const {getApp}=require('firebase-admin/app');
@@ -67,9 +68,10 @@ async function authorizeReferences(db,bucket,uid,input){
  });return{authorized:true};
 }
 async function authorizeAuthenticated(db,bucket,identity,request){const uid=request.auth?.uid,claims=request.auth?.token;if(!uid||claims?.firebase?.sign_in_provider==='anonymous'||(!Number.isFinite(claims?.auth_time)||claims.auth_time<=0||claims.auth_time*1000>Date.now()+30000))fail('unauthenticated');const user=await identity(uid);if(!user||user.disabled||user.uid!==uid||claims.auth_time*1000<Date.parse(user.tokensValidAfterTime||'1970-01-01'))fail('unauthenticated');return authorizeReferences(db,bucket,uid,request.data);}
-async function verifyOwnershipRules({secureRemoval=false}={}){
+async function verifyOwnershipRules({secureRemoval=false,trace}={}){
  const app=getApp(),token=await app.options.credential.getAccessToken();
  const read=async name=>{
+  count(trace,'rulesApiRequests');
   const response=await fetch('https://firebaserules.googleapis.com/v1/'+name,{
    headers:{Authorization:'Bearer '+token.access_token},signal:AbortSignal.timeout(15000),
   });
@@ -84,12 +86,12 @@ async function verifyOwnershipRules({secureRemoval=false}={}){
  }
  const db=require('firebase-admin/firestore').getFirestore();
  const [storage,firestore,media]=await Promise.all([
-  liveRules('firebase.storage/'+BUCKET),liveRules('cloud.firestore'),db.doc('deletion_policies/media').get(),
+  liveRules('firebase.storage/'+BUCKET),liveRules('cloud.firestore'),readFirestore(trace,()=>db.doc('deletion_policies/media').get()),
  ]);
  const mediaPolicy=media.data();
  if(secureRemoval){
   const [receipt,account]=await Promise.all([
-   db.doc('database_cleanup_policies/current').get(),db.doc('deletion_policies/account').get(),
+   readFirestore(trace,()=>db.doc('database_cleanup_policies/current').get()),readFirestore(trace,()=>db.doc('deletion_policies/account').get()),
   ]);
   if(!require('./deletionRulesCompatibility.cjs').secureRemovalRulesCompatible({
    defaultHash:firestore.hash,storageHash:storage.hash,storageReleaseUpdatedAt:storage.updatedAt,

@@ -1,10 +1,11 @@
 'use strict';
 
+const {measure}=require('./secureRemovalMetrics.cjs');
 const {createHash,randomUUID}=require('node:crypto');
 const {protectedRecord}=require('./databaseCleanup.cjs');
 const {FieldValue}=require('firebase-admin/firestore');
 const {freeze,version}=require('./cleanupParentLock.cjs');
-const {objectStateRef,claimObjectDeletion}=require('./mediaObjectCoordination.cjs');
+const {objectStateRef,claimObjectDeletion,restoreUnarmedObject}=require('./mediaObjectCoordination.cjs');
 const {assertReferenceWritesAllowed}=require('./referenceWriteBarrier.cjs');
 const {FOLDERS}=require('./mediaCleanupPolicy.cjs');
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -33,7 +34,7 @@ async function removalStatus(db,{collection,id,uid}){
   return {status:'ready'};
 }
 
-async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke,verifyFencedReferences,retentionEligible,moderation}) {
+async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke,verifyFencedReferences,retentionEligible,moderation,trace,singleScan=false}) {
   if(!Object.hasOwn(FOLDERS,collection)||typeof id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(id))deny('invalid-argument');
   if(!retentionEligible){
     if(typeof uid!=='string'||!uid||uid.includes('/'))deny('unauthenticated');
@@ -85,7 +86,7 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
     return {saved,parent};
   }
 
-  const start=await db.runTransaction(async tx=>{
+  const start=await measure(trace,'authorizationAndParentLock',()=>db.runTransaction(async tx=>{
     const state=await load(tx);
     if(state.saved?.status==='removed')return state;
     if(state.saved?.leaseUntil>Date.now())deny('aborted');
@@ -102,36 +103,53 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
       reviewReportId:moderation?.reportId??null,
     },{merge:true});
     return state;
-  });
+  }));
   if(start.saved?.status==='removed')return {status:'removed'};
 
+  let completed=false;
   try {
+    let checking=start.saved?.fencePhase==='checking';
     let manifest=start.saved?.manifest;
     if(!manifest){
-      manifest=await inventory(target,start.parent.data());
+      const deferReferenceScan=singleScan&&typeof verifyFencedReferences==='function';
+      manifest=await measure(trace,'inventoryInclusive',()=>inventory(target,start.parent.data(),{deferReferenceScan}));
       if(!Array.isArray(manifest)||manifest.length>100||
          new Set(manifest.map(file=>file.name)).size!==manifest.length||
          manifest.some(file=>!file.name.startsWith(FOLDERS[collection]+'/')))deny('failed-precondition');
       manifest=manifest.map(({name,generation,metageneration})=>({name,generation,metageneration}));
-      await db.runTransaction(async tx=>{
+      await measure(trace,'attachmentFence',()=>db.runTransaction(async tx=>{
         const {parent}=await load(tx,lease);
         const files=await Promise.all(manifest.map(file=>tx.get(objectStateRef(db,file.name))));
+        checking=deferReferenceScan&&manifest.length>0;
+        if(checking&&files.some(snapshot=>snapshot.exists&&snapshot.get('state')!=='open'))deny('failed-precondition');
         for(const [index,file] of manifest.entries()){
           claimObjectDeletion(tx,files[index],{...file,jobId,now:Date.now(),frozenParentPath:parent.ref.path});
         }
-        tx.update(job,{manifest});
-      });
+        const prior=checking?files.map(snapshot=>snapshot.exists?snapshot.data():null):null;
+        tx.update(job,{manifest,...(checking?{fencePhase:'checking',priorObjectStates:prior}:{})});
+      }));
     }
+    if(checking&&!verifyFencedReferences)deny('failed-precondition');
     if(verifyFencedReferences)await verifyFencedReferences(manifest,target);
+    // A durable phase transition must commit before the first Storage mutation.
+    // Once armed, no request can reopen the fence, including after a timeout.
+    if(checking)await measure(trace,'armAfterReferenceCheck',()=>db.runTransaction(async tx=>{
+      const {saved}=await load(tx,lease);
+      if(saved.fencePhase!=='checking')deny('aborted');
+      tx.update(job,{fencePhase:'revoking',priorObjectStates:FieldValue.delete()});
+    }));
     for(const entry of manifest){
-      await db.runTransaction(async tx=>{await load(tx,lease);});
-      try { await revoke(entry,target); }
+      await measure(trace,'revocationAuthorization',()=>db.runTransaction(async tx=>{
+        const {saved}=await load(tx,lease);
+        if(saved.fencePhase==='checking')deny('aborted');
+      }));
+      try { await measure(trace,'tokenRevocation',()=>revoke(entry,target)); }
       catch(error){
         if(error.code==='failed-precondition')throw error;
         deny('unavailable');
       }
     }
-    await db.runTransaction(async tx=>{
+    await measure(trace,'finalization',()=>db.runTransaction(async tx=>{
       const {parent}=await load(tx,lease);
       if(moderation){
         const report=db.doc('moderation_reports/'+moderation.reportId);
@@ -143,20 +161,29 @@ async function removeRecord(db,{collection,id,uid},{getIdentity,inventory,revoke
       }
       tx.delete(target);
       tx.update(job,{status:'removed',lease:null,leaseUntil:0,completedAt:new Date()});
-    });
+    }));
+    completed=true;
     return {status:'removed'};
   } finally {
-    await db.runTransaction(async tx=>{
+    if(!completed)await measure(trace,'jobCleanup',()=>db.runTransaction(async tx=>{
       const [jobSnapshot,parent]=await Promise.all([tx.get(job),tx.get(target)]);
       const current=jobSnapshot.data();
       if(current?.lease!==lease)return;
-      if(!current.manifest){
+      if(current.fencePhase==='checking'){
+        const {manifest,priorObjectStates}=current;
+        if(!Array.isArray(manifest)||!Array.isArray(priorObjectStates)||priorObjectStates.length!==manifest.length)deny('failed-precondition');
+        const states=await Promise.all(manifest.map(entry=>tx.get(objectStateRef(db,entry.name))));
+        for(const [index,entry] of manifest.entries()){
+          restoreUnarmedObject(tx,states[index],{...entry,jobId},priorObjectStates[index]);
+        }
+      }
+      if(!current.manifest||current.fencePhase==='checking'){
         if(parent.exists&&parent.get('databaseCleanupLock.jobId')===storageLockId)
           tx.update(target,{databaseCleanupLock:FieldValue.delete()});
         tx.delete(lock);
         tx.delete(job);
       }else tx.update(job,{lease:null,leaseUntil:0});
-    });
+    }));
   }
 }
 

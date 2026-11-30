@@ -167,7 +167,7 @@ test('Android payloads publish legacy and new attachments and revoke completed l
   fullScans++;
   return {paths:(await db.collection(path).get()).docs.map(doc=>doc.ref.path),next:''};
  }});
- const deps={...storage,getIdentity:uid=>getAuth(app).getUser(uid)};
+ const deps={...storage,singleScan:true,getIdentity:uid=>getAuth(app).getUser(uid)};
  async function confirm(parent){
   const deleted=await removeRecord(db,parent,deps);
   assert.deepEqual(deleted,{status:'removed'});

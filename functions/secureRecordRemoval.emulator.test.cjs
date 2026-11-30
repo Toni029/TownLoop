@@ -212,3 +212,62 @@ test('secure listing deletion retires its verified thumbnail and revokes the old
  assert.equal((await fetch(link)).status,403);
  assert.equal((await file.exists())[0],true);
 });
+
+test('a single fenced scan that finds a shared reference restores exactly the prior open state',async()=>{
+ const id='scan-shared',parent=db.doc('discussion_feed/'+id),name='feed/scan-shared.jpg';
+ await parent.set({userId:author,storageDraft:false,mediaUrl:name});
+ const state=objectStateRef(db,name), prior={state:'open',referenceUntil:Date.now()+180000,referenceParent:parent.path,uploadUntil:0};
+ await state.set(prior);
+ const file={name,generation:'21',metageneration:'1'};
+ let scans=0;
+ const result=removeRecord(db,{collection:'discussion_feed',id,uid:author},{
+  singleScan:true,getIdentity:uid=>getAuth(app).getUser(uid),
+  inventory:async(_parent,_record,options)=>{assert.equal(options.deferReferenceScan,true);return [file];},
+  verifyFencedReferences:async()=>{
+   scans++;assert.equal((await state.get()).get('state'),'fenced');
+   throw Object.assign(Error('media_access_requires_review'),{code:'failed-precondition'});
+  },
+  revoke:()=>assert.fail('No token mutation is allowed for a shared attachment'),
+ });
+ await assert.rejects(result,{code:'failed-precondition'});
+ assert.equal(scans,1);
+ assert.deepEqual((await state.get()).data(),prior);
+ assert.equal((await parent.get()).get('databaseCleanupLock'),undefined);
+ assert.deepEqual(await removalStatus(db,{collection:'discussion_feed',id,uid:author}),{status:'ready'});
+});
+
+test('a crashed checking phase resumes safely and an armed Storage outage never reopens a fence',async()=>{
+ const {createHash}=require('node:crypto');
+ const id='scan-resume',parent=db.doc('discussion_feed/'+id),name='feed/scan-resume.jpg';
+ await parent.set({userId:author,storageDraft:false,mediaUrl:name});
+ const jobId=createHash('sha256').update('secure-record-access-removal:'+parent.path).digest('hex');
+ const job=db.doc('media_cleanup_jobs/'+jobId),state=objectStateRef(db,name);
+ const file={name,generation:'22',metageneration:'1'};
+ let scans=0,revocations=0;
+ const deps={
+  singleScan:true,getIdentity:uid=>getAuth(app).getUser(uid),
+  inventory:async()=>[file],
+  verifyFencedReferences:async()=>{
+   scans++;
+   if(scans===1){
+    assert.equal((await job.get()).get('fencePhase'),'checking');
+    await job.update({lease:'simulated-expired-lease',leaseUntil:0});
+    throw Error('Interrupted before authorization');
+   }
+   assert.equal((await state.get()).get('state'),'fenced');
+  },
+  revoke:async()=>{
+   assert.equal((await job.get()).get('fencePhase'),'revoking');
+   if(++revocations===1)throw Error('Ambiguous Storage response');
+  },
+ };
+ const request={collection:'discussion_feed',id,uid:author};
+ await assert.rejects(removeRecord(db,request,deps),/Interrupted before authorization/);
+ assert.equal((await state.get()).get('state'),'fenced');
+ await assert.rejects(removeRecord(db,request,{...deps,singleScan:false}),{code:'unavailable'});
+ assert.equal((await state.get()).get('state'),'fenced');
+ assert.equal((await job.get()).get('priorObjectStates'),undefined);
+ assert.deepEqual(await removeRecord(db,request,deps),{status:'removed'});
+ assert.equal(revocations,2);
+ assert.equal((await parent.get()).exists,false);
+});

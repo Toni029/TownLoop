@@ -91,6 +91,15 @@ function claimObjectDeletion(tx,snapshot,proof){
  return next;
 }
 
+// Only a checking job can call this. Restore the exact open state captured
+// when the same transaction claimed the fence.
+function restoreUnarmedObject(tx,snapshot,proof,prior){
+ if(snapshot.data()?.state!=='fenced'||!sameDeletion(snapshot.data(),proof)||
+    (prior!==null&&prior?.state!=='open'))fail('object_generation_changed');
+ if(prior===null)tx.delete(snapshot.ref);
+ else tx.set(snapshot.ref,prior);
+}
+
 function armObjectDeletion(tx,snapshot,proof){
  const held=snapshot.data();
  if(!held||!['fenced','deleting'].includes(held.state)||!sameDeletion(held,proof))fail('object_generation_changed');
@@ -114,4 +123,4 @@ async function assertReferencedObjectsWritable(tx,db,data){
  for(const state of states)assertObjectWritable(state);
 }
 
-module.exports={assertReferencedObjectsWritable,isObjectFencePath,objectStateRef,assertObjectWritable,reserveObjectGrant,boundGrantsEnabled,reserveUploadGrant,releaseUploadGrant,claimObjectDeletion,armObjectDeletion,finishObjectDeletion};
+module.exports={assertReferencedObjectsWritable,isObjectFencePath,objectStateRef,assertObjectWritable,reserveObjectGrant,boundGrantsEnabled,reserveUploadGrant,releaseUploadGrant,claimObjectDeletion,restoreUnarmedObject,armObjectDeletion,finishObjectDeletion};
