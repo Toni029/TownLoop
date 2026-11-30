@@ -42,7 +42,7 @@ function loadNativeAction(area,db,user,authorize){
  return exports;
 }
 
-test('Android payloads upload and publish Work Orders, Discussion and Marketplace, then immediately revoke links on independent deletes',async t=>{
+test('Android payloads publish legacy and new attachments and revoke completed links without waiting for historic holds',async t=>{
  const app=initializeServer({projectId:project,storageBucket:BUCKET},'media-lifecycle-server');
  const web=initializeApp({projectId:project,apiKey:'synthetic'},'media-lifecycle-client');
  const db=getFirestore(app),sdk=firebase.getFirestore(web);
@@ -50,10 +50,13 @@ test('Android payloads upload and publish Work Orders, Discussion and Marketplac
  const uid='media-lifecycle-test',email=uid+'@example.test',password='synthetic-only-password';
  await getAuth(app).createUser({uid,email,password});
  const user={id:uid,role:'resident',name:'Synthetic media test',email,approved:true};
+ const admin='media-lifecycle-admin';
+ await getAuth(app).createUser({uid:admin,email:admin+'@example.test',password});
+ await db.doc('users/'+admin).set({id:admin,role:'admin',approved:true});
  await db.doc('users/'+uid).set(user);
  await db.doc('security_controls/abuse_limits').set({protocolVersion:1,prepareClients:true,enforceWrites:true,requireMediaReservations:true,boundMediaGrants:true});
  await db.doc('counters/work_orders_four_digit').set({ready:true,lastNumber:1000,orderId:''});
- const collections=[['work_orders','work_orders',2],['discussion_feed','feed',2],['marketplace_posts','marketplace',1]];
+ const collections=[['work_orders','work_orders',2,true],['discussion_feed','feed',2,true],['marketplace_posts','marketplace',1,true],['discussion_feed','feed',1,false]];
  await db.doc('deletion_policies/media').set({
   ownerApproved:true,approvalReference:'synthetic',trustedUploadsAfter:new Date(Date.now()-86400000),
   storageRulesSha256:require('./deletionMediaProvenance.json').storageRulesSha256,
@@ -112,8 +115,9 @@ test('Android payloads upload and publish Work Orders, Discussion and Marketplac
    'https://firebasestorage.googleapis.com/v0/b/'+BUCKET+'/o/'+encodeURIComponent(path)+'?alt=media&token='+encodeURIComponent(download)};
  }
  const parents=[];
- for(const [collection,folder,total] of collections){
-  const id='lifecycle-'+folder;
+ for(const [collection,folder,total,legacy] of collections){
+  await db.doc('security_controls/abuse_limits').update({boundMediaGrants:!legacy});
+  const id='lifecycle-'+folder+(legacy?'-old':'-new');
   await ensureMediaDraft(sdk,{collection,recordId:id},uid);
   const files=[];
   for(let index=0;index<total;index++)files.push(await upload(collection,id,folder,index));
@@ -127,11 +131,17 @@ test('Android payloads upload and publish Work Orders, Discussion and Marketplac
   assert.equal(parent.get('userId'),uid);
   for(const file of files){
    const object=await objectStateRef(db,file.path).get();
-   assert.equal(object.get('uploadUntil'),0);
-   assert.equal(object.get('referenceParent'),parent.ref.path);
+   if(legacy){
+    assert(object.get('uploadUntil')>Date.now());
+    assert.equal(object.get('uploadBinding'),undefined);
+    assert.equal(object.get('referenceParent'),null);
+   }else{
+    assert.equal(object.get('uploadUntil'),0);
+    assert.equal(object.get('referenceParent'),parent.ref.path);
+   }
    assert.equal((await fetch(CAPTURES.get(file.path).link)).status,200);
   }
-  parents.push({collection,id,uid,files});
+  parents.push({collection,id,uid:admin,files,legacy});
  }
  // The emulator models token deletion as its own endpoint. Keep the runtime
  // generation and metageneration assertions around that transport adapter.
@@ -152,7 +162,11 @@ test('Android payloads upload and publish Work Orders, Discussion and Marketplac
    item.revoked=true;
   }};
  }};
- const storage=removalStorage(db,emulatorBucket,{databases:[db],listPage:db=>async path=>({paths:(await db.collection(path).get()).docs.map(doc=>doc.ref.path),next:''})});
+ let fullScans=0;
+ const storage=removalStorage(db,emulatorBucket,{databases:[db],listPage:db=>async path=>{
+  fullScans++;
+  return {paths:(await db.collection(path).get()).docs.map(doc=>doc.ref.path),next:''};
+ }});
  const deps={...storage,getIdentity:uid=>getAuth(app).getUser(uid)};
  async function confirm(parent){
   const deleted=await removeRecord(db,parent,deps);
@@ -160,12 +174,45 @@ test('Android payloads upload and publish Work Orders, Discussion and Marketplac
   assert.equal((await db.doc(parent.collection+'/'+parent.id).get()).exists,false);
   for(const {path} of parent.files){
    assert.equal((await fetch(CAPTURES.get(path).link)).status,403);
-   assert.equal((await bucket.file(path).getMetadata())[0].generation,CAPTURES.get(path).object.generation);
+   const generation=CAPTURES.get(path).object.generation;
+   assert.equal((await bucket.file(path).getMetadata())[0].generation,generation);
+   if(parent.legacy){
+    const state=await objectStateRef(db,path).get();
+    assert.equal(state.get('legacyUploadReconciliation.generation'),generation);
+    assert(state.get('legacyUploadReconciliation.originalExpiry')>state.get('legacyUploadReconciliation.verifiedAt'));
+    assert.equal(state.get('legacyReferenceReconciliation.record'),parent.collection+'/'+parent.id);
+   }
   }
  }
- const [workOrder,discussion,listing]=parents;
+ const [workOrder,discussion,listing,modernDiscussion]=parents;
+ const latePath=workOrder.files[1].path;
+ const competing=db.doc('work_orders/old-competing-projection');
+ // A stale or missing quota cannot hide a live ticket that Storage Rules can use.
+ await competing.set({mediaUploadTickets:{fixture:{path:latePath,status:'issued',expiresAt:new Date(Date.now()+60000)}}});
+ await assert.rejects(removeRecord(db,workOrder,deps),{reason:'pending_upload_grant',holdProof:'outstanding_upload_ticket'});
+ assert.equal(fullScans,0);
+ assert.equal((await db.doc(workOrder.collection+'/'+workOrder.id).get()).get('databaseCleanupLock'),undefined);
+ for(const {path} of workOrder.files)assert.equal((await fetch(CAPTURES.get(path).link)).status,200);
+ await competing.delete();
+
+ const receipt=CAPTURES.get(latePath).object.metadata.quotaReservation;
+ const limit=db.doc('safety_limits/'+uid), prior=(await limit.get()).get('uploads');
+ const orphaned={...prior};delete orphaned[receipt];
+ await limit.update({uploads:orphaned});
+ await assert.rejects(removeRecord(db,workOrder,deps),{reason:'pending_upload_grant',holdProof:'matching_completion_missing'});
+ assert.equal(fullScans,0);
+ await limit.update({uploads:prior});
+ const foreign=db.doc('safety_limits/old-foreign-reference');
+ await foreign.set({recordMediaAuthorizations:{fixture:{
+  collection:'discussion_feed',recordId:'legacy-foreign',expiresAt:new Date(Date.now()+60000),
+  desired:{media:[{type:'image',url:workOrder.files[0].url}]},
+ }}});
+ await assert.rejects(removeRecord(db,workOrder,deps),{reason:'pending_reference_grant',holdProof:'outstanding_reference_ticket'});
+ assert.equal(fullScans,0);
+ await foreign.delete();
  // Independent operations may overlap, and an untouched listing stays usable.
  await Promise.all([confirm(workOrder),confirm(discussion)]);
  assert.equal((await fetch(CAPTURES.get(listing.files[0].path).link)).status,200);
  await confirm(listing);
+ await confirm(modernDiscussion);
 });

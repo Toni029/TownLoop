@@ -46,4 +46,4 @@ async function revokeVerifiedToken(file, expected) {
   return 'revoked';
 }
 
-module.exports = {revokeVerifiedToken, hasDownloadToken};
+module.exports = {revokeVerifiedToken, hasDownloadToken, isMediaHeld:hold};

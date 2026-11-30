@@ -82,7 +82,11 @@ function claimObjectDeletion(tx,snapshot,proof){
   const reason=retryAt===(before?.uploadUntil||0)?'pending_upload_grant':'pending_reference_grant';
   throw Object.assign(Error(reason),{reason,retryAt,code:'failed-precondition'});
  }
- const next={state:'fenced',jobId,generation,metageneration,claimedAt:now};
+ const next={state:'fenced',jobId,generation,metageneration,claimedAt:now,
+  ...(before?.legacyUploadReconciliation?{legacyUploadReconciliation:before.legacyUploadReconciliation}:{}),
+  ...(before?.legacyReferenceReconciliation?{legacyReferenceReconciliation:before.legacyReferenceReconciliation}:{}),
+ };
+
  tx.set(snapshot.ref,next);
  return next;
 }

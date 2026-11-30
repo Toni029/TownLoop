@@ -3,7 +3,8 @@
 const {references,canonicalPath}=require('./databaseCleanupStorage.cjs');
 const {sharedReferencesState}=require('./postMediaCleanup.cjs');
 const {FOLDERS,trustedMedia}=require('./mediaCleanupPolicy.cjs');
-const {revokeVerifiedToken}=require('./mediaTokenRevocation.cjs');
+const {revokeVerifiedToken,isMediaHeld}=require('./mediaTokenRevocation.cjs');
+const {reconcileLegacyHolds}=require('./legacyMediaHold.cjs');
 const {retireFencedListingThumbnail}=require('./marketplaceListingRetirement.cjs');
 
 const blocked=()=>Object.assign(new Error('media_access_requires_review'),{code:'failed-precondition'});
@@ -45,8 +46,10 @@ function removalStorage(db,bucket,scanOptions) {
       const uploader=collection==='work_orders'?metadata.metadata?.uploadedBy:uid;
       if(typeof uploader!=='string'||!uploader||metadata.metadata?.uploadedBy!==uploader||
          !trustedMedia(metadata,{uid:uploader,collection,recordId:parent.id,databaseId:'(default)'},policy.data()))throw blocked();
+      if(isMediaHeld(metadata))throw blocked();
       manifest.push(metadata);
     }
+    await reconcileLegacyHolds(db,parent,manifest,new Set(paths));
     for(const file of manifest){
       if(collection==='marketplace_posts')await retireFencedListingThumbnail(db,parent,file.name);
     }
