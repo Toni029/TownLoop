@@ -1,3 +1,5 @@
+import { DeleteConfirmation, DeleteFeedback } from "../media/DeleteFeedback";
+import type { RemovalEntry } from "../media/removalQueue";
 import {TranslationComposer} from './TranslationComposer';
 import {useInboxPush} from '../notifications/InboxPushProvider';
 import {relativePostedTime} from '../time/relativePostedTime';
@@ -62,7 +64,7 @@ export function WorkOrdersFeed({
   refreshing,
   onRefresh,
   busy,
-  deleting,
+  removals,
   onCreate,
   onEdit,
   onAction,
@@ -77,7 +79,7 @@ export function WorkOrdersFeed({
   refreshing: boolean;
   onRefresh: () => Promise<void>;
   busy: boolean;
-  deleting?: string | null;
+  removals: ReadonlyMap<string, RemovalEntry>;
   onCreate: () => void;
   onEdit: (order: WorkOrder) => void;
   onAction: (
@@ -286,7 +288,7 @@ export function WorkOrdersFeed({
             expanded={expanded === String(order.id)}
             toggle={toggleOrder}
             busy={busy}
-            deleting={deleting === String(order.id)}
+            removal={removals.get(`work_orders:${order.id}`)}
             onAction={onAction}
             onEdit={onEdit}
           />
@@ -303,7 +305,7 @@ const OrderCard = memo(function OrderCard({
   expanded,
   toggle,
   busy,
-  deleting,
+  removal,
   onAction,
   onEdit,
 }: {
@@ -315,7 +317,7 @@ const OrderCard = memo(function OrderCard({
   expanded: boolean;
   toggle: (id: string) => void;
   busy: boolean;
-  deleting: boolean;
+  removal?: RemovalEntry;
   onAction: (
     id: string,
     action: OrderAction,
@@ -424,7 +426,6 @@ const OrderCard = memo(function OrderCard({
         if (!mounted.current) return;
         setDraft(null);
         setPendingPhoto(null);
-        setConfirm(false);
         setDeleteComment(null);
       }
     } catch (e) {
@@ -603,6 +604,7 @@ const OrderCard = memo(function OrderCard({
         </Pressable>
       </View>
       {!!translationError && canTranslateWorkOrder(user) && <ErrorNotice message={translationError} />}
+      <DeleteFeedback entry={removal} />
       <Collapsible open={expanded}>
         <View
           style={[
@@ -693,25 +695,13 @@ const OrderCard = memo(function OrderCard({
           </Pressable>}
           {canDeleteWorkOrder(order, user) &&
             (confirm ? (
-              <View style={s.row}>
-                <Copy>Delete?</Copy>
-                <Action
-                  label={deleting ? "Deleting…" : "Yes"}
-                  tone="rose"
-                  disabled={disabled || deleting}
-                  onPress={() => void act("delete")}
-                />
-                <Action
-                  label={deleting ? "Close" : "Cancel"}
-                  tone="light"
-                  onPress={() => setConfirm(false)}
-                />
-              </View>
+              <DeleteConfirmation prompt="Delete this work order?" disabled={disabled}
+                onCancel={() => setConfirm(false)} onConfirm={() => void onAction(String(order.id), "delete")} />
             ) : (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Delete work order"
-                disabled={disabled}
+                disabled={disabled || removal?.state === "working"}
                 onPress={() => setConfirm(true)}
                 hitSlop={8}
                 style={{

@@ -1,3 +1,5 @@
+import { DeleteConfirmation, DeleteFeedback } from "../media/DeleteFeedback";
+import type { RemovalEntry } from "../media/removalQueue";
 import { ScrollView } from '../keyboard/KeyboardScrollView';
 import {commentTime,commentSubmissionId} from '../time/commentTime';
 import {useInboxPush} from '../notifications/InboxPushProvider';
@@ -187,19 +189,6 @@ function DeleteControl({ onRequest, busy, compact = false, nearPrice = false }: 
     hitSlop={compact ? undefined : 12}
     style={compact ? { width: 44, height: 44, alignItems: nearPrice ? "center" : "flex-end", justifyContent: "center" } : { padding: 4 }}
   ><Trash2 size={14} color="#a8a29e" /></Pressable>;
-}
-function DeleteConfirmation({ kind, busy, deleting, onConfirm, onCancel }: {
-  kind: SocialKind;
-  busy: boolean;
-  deleting: boolean;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
-  return <View style={{flexDirection:"row",flexWrap:"wrap",alignItems:"center",gap:8,paddingVertical:8,maxWidth:"100%"}}>
-    <Copy style={{color:"#be123c",flexShrink:1}}>Delete this {kind === "post" ? "post" : "listing"}?</Copy>
-    <Action compact label={deleting ? "Deleting…" : "Delete"} tone="rose" disabled={busy || deleting} onPress={onConfirm}/>
-    <Action compact label={deleting ? "Close" : "Cancel"} tone="light" onPress={onCancel}/>
-  </View>;
 }
 export function Comments({
   comments,
@@ -500,7 +489,7 @@ export function SocialFeed({
   error,
   retry,
   busy,
-  deleting,
+  removals,
   reactionsReady,
   unread,
   onCreate,
@@ -520,7 +509,7 @@ export function SocialFeed({
   error: string;
   retry: () => void;
   busy: boolean;
-  deleting?: string | null;
+  removals: ReadonlyMap<string, RemovalEntry>;
   reactionsReady: boolean;
   unread: number;
   onCreate: () => void;
@@ -538,7 +527,7 @@ export function SocialFeed({
   const now = useMinuteNow();
   const [comments, setComments] = useState<string | null>(null);
   const [pendingDelete,setPendingDelete]=useState<string|null>(null);
-  const confirmDelete=(kind:SocialKind,id:string)=>void onAction(kind,id,"delete").then(deleted=>{if(deleted)setPendingDelete(null);});
+  const confirmDelete = (kind: SocialKind, id: string) => { void onAction(kind, id, "delete"); };
   const [drafts] = useState(() => {
     const values = new Map<string, { text: string; id: string }>();
     return { get: (id: string) => values.get(id), set: (id: string, draft: { text: string; id: string }) => values.set(id, draft) };
@@ -572,12 +561,13 @@ export function SocialFeed({
                   <Pill label={post.tag} />
                   {(owns(post, user) || canDeleteAnyPost(user)) && (
                     <DeleteControl
-                      busy={busy}
+                      busy={busy || removals.get(`discussion_feed:${post.id}`)?.state === "working"}
                       onRequest={() => setPendingDelete(`post:${post.id}`)}
                     />
                   )}
                 </View>
-                {pendingDelete===`post:${post.id}` && <DeleteConfirmation kind="post" busy={busy} deleting={deleting === `post:${post.id}`} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("post",String(post.id))}/>}
+                {pendingDelete===`post:${post.id}` && <DeleteConfirmation prompt="Delete this post?" disabled={busy} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("post",String(post.id))}/>}
+                <DeleteFeedback entry={removals.get(`discussion_feed:${post.id}`)} />
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Read ${post.title}`}
@@ -742,13 +732,14 @@ export function SocialFeed({
                       <DeleteControl
                         compact
                         nearPrice
-                        busy={busy}
+                        busy={busy || removals.get(`marketplace_posts:${item.id}`)?.state === "working"}
                         onRequest={() => setPendingDelete(`listing:${item.id}`)}
                       />
                     )}
                   </View>
                 </View>
-                {pendingDelete===`listing:${item.id}` && <DeleteConfirmation kind="listing" busy={busy} deleting={deleting === `listing:${item.id}`} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("listing",String(item.id))}/>}
+                {pendingDelete===`listing:${item.id}` && <DeleteConfirmation prompt="Delete this listing?" disabled={busy} onCancel={()=>setPendingDelete(null)} onConfirm={()=>confirmDelete("listing",String(item.id))}/>}
+                <DeleteFeedback entry={removals.get(`marketplace_posts:${item.id}`)} />
                 <View
                   style={[
                     s.row,
@@ -996,7 +987,7 @@ export function Detail({
   item,
   user,
   busy,
-  deleting = false,
+  removal,
   reactionsReady,
   onClose,
   onAction,
@@ -1010,7 +1001,7 @@ export function Detail({
   item: Post | Listing;
   user: UserProfile | null;
   busy: boolean;
-  deleting?: boolean;
+  removal?: RemovalEntry;
   reactionsReady: boolean;
   onClose: () => void;
   onAction: SocialAction;
@@ -1041,11 +1032,12 @@ export function Detail({
           {listing && owns(listing,user) && onEdit && <Pressable accessibilityRole="button" accessibilityLabel="Edit listing" disabled={busy} onPress={() => onEdit(listing)} style={{width:44,height:44,alignItems:'center',justifyContent:'center'}}><Pencil size={16} color="#059669"/></Pressable>}
           {listing && <Pill solid price label={listing.price} tone={listing.sold ? "stone" : listing.price.toUpperCase() === "FREE" ? "green" : "amber"} />}
           {(owns(item, user) || canDeleteAnyPost(user)) && (
-            <DeleteControl compact nearPrice={!!listing} busy={busy} onRequest={()=>setPendingDelete(`${kind}:${item.id}`)} />
+            <DeleteControl compact nearPrice={!!listing} busy={busy || removal?.state === "working"} onRequest={()=>setPendingDelete(`${kind}:${item.id}`)} />
           )}
         </View>
       </View>
-      {pendingDelete===`${kind}:${item.id}` && <DeleteConfirmation kind={kind} busy={busy} deleting={deleting} onCancel={()=>setPendingDelete(null)} onConfirm={()=>void onAction(kind,String(item.id),"delete").then(deleted=>{if(deleted)setPendingDelete(null);})}/>}
+      {pendingDelete===`${kind}:${item.id}` && <DeleteConfirmation prompt={`Delete this ${kind}?`} disabled={busy} onCancel={()=>setPendingDelete(null)} onConfirm={()=>void onAction(kind,String(item.id),"delete")}/>}
+      <DeleteFeedback entry={removal} />
       {post && <View style={s.row}><Pill label={post.tag} /></View>}
       <Copy style={{ fontSize: 14, lineHeight: 23 }}>
         {post?.content || listing?.description}

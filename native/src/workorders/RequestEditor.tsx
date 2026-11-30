@@ -21,11 +21,9 @@ import type { WorkOrder } from "./model";
 export function RequestEditor({
   order,
   onClose,
-  onSaved,
 }: {
   order?: WorkOrder;
   onClose: () => void;
-  onSaved: () => void;
 }) {
   const s = useNewsStyles();
   const dark = !!usePresentation()?.dark;
@@ -94,7 +92,7 @@ export function RequestEditor({
       if (!mounted.current) return;
       if (order) await editWorkOrder(id, { title, description, category, photos: attachments });
       else await submitWorkOrder(id, { title, description, category, photos: attachments });
-      if (mounted.current) { onSaved(); setDismissRequested(true); }
+      if (mounted.current) setDismissRequested(true);
     } catch (e) {
       if (mounted.current) setError(e instanceof Error ? e.message : "Unable to submit request.");
     } finally {

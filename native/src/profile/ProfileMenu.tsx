@@ -669,7 +669,7 @@ export function ProfileMenu({
       if(navigationEpoch.current===navigationVersion&&selected?.id===thread.id&&selected.category===thread.category){
         setSelected(null);setBody('');go('inbox');
       }
-    },'You left the conversation.');
+    });
   }
   async function copy(value: string) {
     await Clipboard.setStringAsync(value);
@@ -708,7 +708,7 @@ export function ProfileMenu({
         const created=await groupAction('create',{type:category==='friend'?'private':category,recipientIds:category==='office'?officeIds:category==='friend'?[String(person!.id)]:[],subject,...(composeResidentId?{residentId:composeResidentId}:{})});
         await groupAction('send',{conversationId:created.conversationId,body,messageId:messageId(`${category}/${officeIds.join(',')}/${person?.id}/${body}`)});
         pendingMessage.current=null;
-        setBody('');go('inbox');setNotice('Message sent.');return;
+        setBody('');go('inbox');return;
       }
       if ((category === 'friend' || category === 'office') && !person)
         throw new Error('Select a recipient first.');
@@ -724,7 +724,6 @@ export function ProfileMenu({
       );
       setBody('');
       go('inbox');
-      setNotice('Message sent.');
     });
   }
   const account = user ? accountDetails(user) : null;
@@ -2262,7 +2261,6 @@ export function ProfileMenu({
                                     );
                                     pendingMessage.current=null;
                                     setBody("");
-                                    setNotice("Reply sent.");
                                   })
                                 }
                               />

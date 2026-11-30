@@ -14,7 +14,7 @@ import { useCommunity } from "../lib/community";
 import { useResident } from "../lib/resident";
 import { useLiveCollection } from "../lib/liveCollection";
 import { Action, Copy, NewsDialog } from "../news/ui";
-import { ProductToast } from "../components/ProductToast";
+import { useRecordRemoval } from "../media/useRecordRemoval";
 import { MarketplaceGallery } from "../components/MarketplaceGallery";
 import { MediaViewer } from "../components/MediaViewer";
 import {
@@ -75,20 +75,17 @@ export default function SocialScreen() {
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [toast, setToast] = useState("");
   const lock = useRef(false);
-  const deleteLock = useRef(false);
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const [deleted, setDeleted] = useState<ReadonlySet<string>>(() => new Set());
+  const { entries: removals, start: startRemoval } = useRecordRemoval(uid);
   const resolveAvatar = useMemo(() => avatarResolver(directory.items, user), [directory.items, user]);
-  const resolvedPosts = useMemo(() => posts.items.filter(p => !deleted.has(`post:${p.id}`)).map((p) => ({
+  const resolvedPosts = useMemo(() => posts.items.filter(p => removals.get(`discussion_feed:${p.id}`)?.state !== "removed").map((p) => ({
     ...withAvatar(p, directory.items, user, resolveAvatar),
     unit: residentLabel,
     liked: p.likedBy[uid] === true,
-  })), [posts.items, directory.items, user, resolveAvatar, uid, residentLabel, deleted]);
-  const resolvedListings = useMemo(() => listings.items.filter(p => !deleted.has(`listing:${p.id}`)).map((p) =>
+  })), [posts.items, directory.items, user, resolveAvatar, uid, residentLabel, removals]);
+  const resolvedListings = useMemo(() => listings.items.filter(p => removals.get(`marketplace_posts:${p.id}`)?.state !== "removed").map((p) =>
     ({...withAvatar(p, directory.items, user, resolveAvatar), unit: residentLabel}),
-  ), [listings.items, directory.items, user, resolveAvatar, residentLabel, deleted]);
+  ), [listings.items, directory.items, user, resolveAvatar, residentLabel, removals]);
   const chats = useMemo(() => orderedChats(inbox.items, uid), [inbox.items, uid]);
   const unread = chats.filter((c) =>
     chatSide(c, uid) === "seller" ? c.unreadForSeller : c.unreadForBuyer,
@@ -98,15 +95,19 @@ export default function SocialScreen() {
         (p) => String(p.id) === selected.id,
       )
     : null;
+  useEffect(() => {
+    if (selected && removals.get(`${selected.kind === "post" ? "discussion_feed" : "marketplace_posts"}:${selected.id}`)?.state === "removed") {
+      setSelected(null);
+    }
+  }, [removals, selected]);
   const sellerItem = resolvedListings.find((i) => String(i.id) === seller);
-  const perform = useCallback(async (fn: () => Promise<void>, success = "") => {
+  const perform = useCallback(async (fn: () => Promise<void>) => {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     setError("");
     try {
       await fn();
-      if (success) setToast(success);
       return true;
     } catch (e) {
       setError(
@@ -120,28 +121,10 @@ export default function SocialScreen() {
   }, []);
   const action: SocialAction = async (kind, id, operation, payload) => {
     if (operation === "delete") {
-      if (deleteLock.current) return false;
-      deleteLock.current = true;
-      setDeleting(`${kind}:${id}`);
-      setError("");
-      try {
-        await changeSocial(id, kind, operation, payload);
-        setDeleted(previous => new Set([...previous, `${kind}:${id}`]));
-        setSelected(value => value?.kind === kind && value.id === id ? null : value);
-        setToast("Item deleted");
-        return true;
-      } catch (error) {
-        setError(error instanceof Error ? error.message : "Unable to verify deletion.");
-        return false;
-      } finally {
-        deleteLock.current = false;
-        setDeleting(null);
-      }
+      void startRemoval(kind === "post" ? "discussion_feed" : "marketplace_posts", id);
+      return false;
     }
-    return perform(
-      () => changeSocial(id, kind, operation, payload),
-      operation === "comment" ? "Comment posted!" : operation === "sold" ? "Listing status updated" : "",
-    );
+    return perform(() => changeSocial(id, kind, operation, payload));
   };
   const readChatAction = useCallback(
     (id: string) => perform(() => changeChat(id, "read")),
@@ -181,7 +164,7 @@ export default function SocialScreen() {
           inbox.retry();
         }}
         busy={busy}
-        deleting={deleting}
+        removals={removals}
         reactionsReady={!posts.loading && !posts.error}
         unread={unread}
         onEdit={listing => { setSelected(null); setEditing(listing); }}
@@ -205,18 +188,11 @@ export default function SocialScreen() {
         <CreateEditor
           initialKind={view}
           onClose={() => setCreate(false)}
-          onSaved={(kind) => {
-            setView(kind);
-            setToast(
-              kind === "post"
-                ? "Community post shared!"
-                : "Marketplace listing created!",
-            );
-          }}
+          onSaved={setView}
         />
       )}
       {editing && <CreateEditor key={String(editing.id)} initialKind="listing" listing={editing}
-        onClose={() => setEditing(null)} onSaved={() => setToast('Marketplace listing updated!')}/>}
+        onClose={() => setEditing(null)} onSaved={setView}/>}
       {selected && item && (
         <Detail targetCommentId={selected.commentId}
           error={error}
@@ -224,7 +200,7 @@ export default function SocialScreen() {
           item={item}
           user={user}
           busy={busy}
-          deleting={deleting === `${selected.kind}:${selected.id}`}
+          removal={removals.get(`${selected.kind === "post" ? "discussion_feed" : "marketplace_posts"}:${selected.id}`)}
           reactionsReady={!posts.loading && !posts.error}
           onClose={() => setSelected(null)}
           onAction={action}
@@ -252,7 +228,7 @@ export default function SocialScreen() {
               setSelected(null);
               setActiveChat(id);
               setShowInbox(true);
-            }, "Message sent!")
+            })
           }
         />
       )}
@@ -272,10 +248,7 @@ export default function SocialScreen() {
             perform(() => changeChat(id, "reply", text, messageId))
           }
           onLeave={(id) =>
-            perform(
-              () => changeChat(id, "leave"),
-              "Conversation removed from your inbox",
-            )
+            perform(() => changeChat(id, "leave"))
           }
           onViewItem={(id) => {
             if (resolvedListings.some((i) => String(i.id) === id)) {
@@ -301,9 +274,6 @@ export default function SocialScreen() {
           <Copy>{error}</Copy>
           <Action label="OK" onPress={() => setError("")} />
         </NewsDialog>
-      )}
-      {!!(toast) && (
-        <ProductToast key={toast} message={toast} onDone={() => setToast("")} />
       )}
     </View>
   );
