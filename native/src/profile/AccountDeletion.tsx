@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { TextInput } from '../keyboard/KeyboardScrollView';
@@ -60,7 +61,7 @@ export function AccountDeletion({onDone}:{onDone?:()=>void}={}) {
   if(success)return <DeletionRequestSuccess onDone={onDone||(()=>setSuccess(false))}/>;
   const disabled=busy||checking||!valid||(verifying&&needsPassword&&!password);
   return <View style={styles.card}>
-    <Text accessibilityRole="header" style={styles.title}>{verifying?'Verify your identity':'Request Account Deletion'}</Text>
+    <Text accessibilityRole="header" style={[styles.title,titleTypography()]}>{verifying?'Verify your identity':'Request Account Deletion'}</Text>
     {request.status === 'rejected' && request.canRequestAgain === true && <Text accessibilityLiveRegion="polite" style={styles.body}>{deletionStatusText(request)}{request.reason ? ` Reason: ${request.reason}` : ''}</Text>}
     {!accepted && <View style={styles.fields}>
       {verifying ? <>

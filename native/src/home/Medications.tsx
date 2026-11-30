@@ -259,7 +259,7 @@ export function Medications({
                   >
                     <Row style={{ flexWrap: 'nowrap', gap: 14 }}>
                       <View style={{ width: 58, height: 58, borderRadius: 20, backgroundColor: dark ? '#422006' : '#fff3da', borderWidth: 1, borderColor: '#ffd18a', alignItems: 'center', justifyContent: 'center' }}><Bottle /></View>
-                      <Txt bold style={{ fontSize: 21, lineHeight: 28, flex: 1 }}>
+                      <Txt title style={{ fontSize: 21, lineHeight: 28, flex: 1 }}>
                         {m.name}
                       </Txt>
                       <Action

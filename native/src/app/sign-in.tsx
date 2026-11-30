@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import { LegalLinks } from "../components/LegalLinks";
 import { ScrollView, TextInput } from '../keyboard/KeyboardScrollView';
 import { ScreenSystemBars } from "../components/SystemBars";
@@ -211,7 +212,7 @@ export default function SignIn() {
                       lineHeight: wide ? 36 : 30,
                       letterSpacing: wide ? -0.9 : -0.75,
                     },
-                    dark && { color: "#34d399" },
+                    titleTypography(dark),
                   ]}
                 >
                   Cecil Pines
@@ -357,7 +358,7 @@ export default function SignIn() {
                     style={[
                       s.title,
                       { fontSize: wide ? 20 : 16 },
-                      { color: dark ? "#fff" : "#154628" },
+                      titleTypography(dark),
                     ]}
                   >
                     {mode === "signin"

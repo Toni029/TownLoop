@@ -573,7 +573,7 @@ export function SocialFeed({
                   accessibilityLabel={`Read ${post.title}`}
                   onPress={() => onOpen("post", String(post.id))}
                 >
-                  <Copy weight="bold" style={{ fontSize: 14, lineHeight: 20 }}>
+                  <Copy title weight="bold" style={{ fontSize: 14, lineHeight: 20 }}>
                     {post.title}
                   </Copy>
                   <Copy
@@ -761,6 +761,7 @@ export function SocialFeed({
                   >
                     <Copy
                       weight="bold"
+                      title
                       style={{
                         fontSize: 15,
                         lineHeight: 21,
@@ -1025,7 +1026,7 @@ export function Detail({
     >
       {!!error && <ErrorNotice message={error} />}
       <View style={[s.row, { alignItems: "flex-start", flexWrap: "nowrap" }]}>
-        <Copy weight="bold" style={{ flex: 1, minWidth: 0, fontSize: listing ? 21 : 20, lineHeight: 29 }}>
+        <Copy title weight="bold" style={{ flex: 1, minWidth: 0, fontSize: listing ? 21 : 20, lineHeight: 29 }}>
           {item.title}
         </Copy>
         <View style={{ flexDirection: "row", alignItems: "center", flexShrink: 0 }}>

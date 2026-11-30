@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import { ScrollView, TextInput, type KeyboardTextInputProps } from '../keyboard/KeyboardScrollView';
 import { SystemBars } from "../components/SystemBars";
 import { MotionPressable as Pressable } from "../motion/Pressable";
@@ -79,13 +80,17 @@ export function useNewsFonts() {
 export function Copy({
   style,
   weight = "regular",
+  title = false,
+  titleOnDark = false,
   ...props
-}: TextProps & { weight?: "regular" | "semi" | "bold" | "extra" | "serif" }) {
+}: TextProps & { weight?: "regular" | "semi" | "bold" | "extra" | "serif"; title?: boolean; titleOnDark?: boolean }) {
+  const heading = title || weight === "serif" || props.accessibilityRole === "header";
   const dark = !!usePresentation()?.dark;
   const color = StyleSheet.flatten(style)?.color;
   return (
     <Text
       {...props}
+      accessibilityRole={props.accessibilityRole ?? (heading ? "header" : undefined)}
       style={[
         {
           fontFamily: {
@@ -104,6 +109,7 @@ export function Copy({
           color:
             typeof color === "string" ? darkText[color] || color : "#f1f5f9",
         },
+        heading && titleTypography(dark || titleOnDark, weight === "bold" ? "bold" : "extra"),
       ]}
     />
   );

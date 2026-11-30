@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import { AccountDeletionRequests } from "./AccountDeletionRequests";
 import { DatabaseCleanup } from "./DatabaseCleanup";
 import { useDatabaseCleanup } from "./useDatabaseCleanup";
@@ -197,7 +198,7 @@ export function AdminMenu({
           <View style={{flex:1,minWidth:0}} />
         </View>
         <View style={{width:"100%",minWidth:0,alignItems:"center",gap:2}}>
-          <Text style={{ ...font(18, true), color: "#fff", textAlign: "center", maxWidth: "100%" }}>Admin Portal</Text>
+          <Text style={{ ...font(18, true), ...titleTypography(true), textAlign: "center", maxWidth: "100%" }}>Admin Portal</Text>
           <Text style={{ ...font(11), color: "#fde68acc", textAlign: "center", maxWidth: "100%" }}>
             Resident approvals & system directory
           </Text>

@@ -1,3 +1,4 @@
+import { titleTypography } from "./titleTypography";
 import { Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Check, Clock3, Info, LogOut, RefreshCw, Users } from 'lucide-react-native';
@@ -38,7 +39,7 @@ export function PendingApprovalView({error,retry,onSignOut}:{error?:string|null;
       <View style={{width,maxWidth:'100%',alignSelf:'center'}}>
         <ApprovalArtwork width={width}/>
         <View style={[styles.card,{marginHorizontal:45*scale,marginTop:-248*scale,paddingTop:270*scale}]}>
-          <Text accessibilityRole="header" style={[styles.heading,{fontSize:width<360?24:28,lineHeight:width<360?32:37}]}>
+          <Text accessibilityRole="header" style={[styles.heading,titleTypography(),{fontSize:width<360?24:28,lineHeight:width<360?32:37}]}>
             {error ? 'Unable to load your account' : 'Awaiting approval'}
           </Text>
           <Text accessibilityRole={error?'alert':undefined} style={styles.explanation}>

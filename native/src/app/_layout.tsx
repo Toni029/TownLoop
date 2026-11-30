@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import {AccountDeletionNotice} from '../profile/AccountDeletionNotice';
 import { InboxPushProvider } from '../notifications/InboxPushProvider';
 import { AppErrorBoundary } from "../monitoring/AppErrorBoundary";
@@ -31,6 +32,7 @@ function Navigation({ fontsReady }: { fontsReady: boolean }) {
       screenOptions={{
         headerStyle: { backgroundColor: colors.cream },
         headerTintColor: colors.ink,
+        headerTitleStyle: titleTypography(),
         contentStyle: { backgroundColor: colors.cream },
         animation: reduced ? "none" : "default",
       }}
@@ -54,6 +56,8 @@ function Navigation({ fontsReady }: { fontsReady: boolean }) {
 }
 export default function Root() {
   const [fonts, error] = useFonts({
+    NunitoBold: require("../../assets/fonts/Nunito_700Bold.ttf"),
+    NunitoExtraBold: require("../../assets/fonts/Nunito_800ExtraBold.ttf"),
     NewsRegular: PlusJakartaSans_400Regular,
     NewsSemi: PlusJakartaSans_600SemiBold,
     NewsBold: PlusJakartaSans_700Bold,

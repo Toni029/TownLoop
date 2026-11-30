@@ -514,6 +514,7 @@ const OrderCard = memo(function OrderCard({
             </Copy>
             <Copy
               numberOfLines={expanded ? undefined : 1}
+              title
               weight="bold"
               style={{
                 fontSize: 14,

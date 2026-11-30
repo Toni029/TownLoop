@@ -226,8 +226,8 @@ export function NewsFeed({
           </View>
           <Copy
             weight="serif"
+            titleOnDark
             style={{
-              fontFamily: "NewsSerifExtra",
               fontSize: 20,
               lineHeight: 25,
               marginTop: 8,
@@ -391,7 +391,7 @@ export function NewsFeed({
               ) : (
                 <Pin size={16} color="#d97706" />
               )}
-              <Copy weight="extra" style={{ fontSize: 14 }}>
+              <Copy title weight="extra" style={{ fontSize: 14 }}>
                 {tab === "events"
                   ? "Upcoming Events & RSVP"
                   : "Pinned Highlights"}
@@ -516,6 +516,7 @@ export function NewsFeed({
                       </View>
                       <Copy
                         weight="bold"
+                        title
                         style={{ fontSize: 14, lineHeight: 20 }}
                       >
                         {event.title}
@@ -642,6 +643,7 @@ export function NewsFeed({
                   </View>
                   <Copy
                     weight="bold"
+                    title
                     style={{ fontSize: 20, lineHeight: 28, paddingRight: manager ? 32 : 0 }}
                   >
                     {h.title}

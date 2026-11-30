@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import {useInboxReceipts} from './useInboxReceipts';
 import {receiptStatus} from './inboxReceipts';
 import {InboxThreadIcon} from './InboxThreadIcon';
@@ -903,10 +904,11 @@ export function ProfileMenu({
                       </Text>
                     </Pressable>
                     <Text
+                      accessibilityRole="header"
                       style={[
                         s.sectionTitle,
+                        titleTypography(dark),
                         {
-                          color: ink,
                           fontSize: width >= 640 ? 16 : 14,
                           textTransform:
                             view === "account" ? "uppercase" : "none",
@@ -1109,7 +1111,7 @@ export function ProfileMenu({
                         <View style={[panel, { padding: 16, borderRadius: 22, borderWidth: 1, flexDirection: "row", alignItems: "center", gap: 12 }]}>
                           <Avatar resident={user} size={48} />
                           <View style={{ flex: 1, gap: 4 }}>
-                            <Text style={[s.name, { color: ink }]}>{user.name}</Text>
+                            <Text style={[s.name, titleTypography(dark)]}>{user.name}</Text>
                             <Text style={[s.small, { color: muted }]}>{user.email}</Text>
                           </View>
                         </View>
@@ -1205,8 +1207,8 @@ export function ProfileMenu({
                             <Text
                               style={[
                                 s.name,
+                                titleTypography(dark),
                                 {
-                                  color: ink,
                                   fontSize: width >= 640 ? 24 : 20,
                                 },
                               ]}
@@ -1414,9 +1416,8 @@ export function ProfileMenu({
                                         <Text
                                           numberOfLines={1}
                                           style={{
-                                            fontFamily: "JakartaExtra",
+                                            ...titleTypography(dark, "bold"),
                                             fontSize: width >= 640 ? 14 : 12,
-                                            color: ink,
                                             flexShrink: 1,
                                           }}
                                         >
@@ -1712,7 +1713,8 @@ export function ProfileMenu({
                             <Text
                               style={[
                                 s.name,
-                                { color: ink, flex: 1, minWidth: 0 },
+                                titleTypography(dark),
+                                { flex: 1, minWidth: 0 },
                               ]}
                             >
                               {person.name}
@@ -1994,7 +1996,7 @@ export function ProfileMenu({
                                   <Image source={require("../../assets/crew-badge.png")} style={{width:36,height:36}} />
                                 )}
                                 <View style={{ flex: 1, minWidth: 0 }}>
-                                  <Text style={[s.rowTitle, { color: ink,fontSize:18,fontFamily:'JakartaExtra' }]}>
+                                  <Text style={[s.rowTitle, { ...titleTypography(dark), fontSize:18 }]}>
                                     {conversation.name}
                                   </Text>
                                 </View>
@@ -2395,7 +2397,7 @@ export function ProfileMenu({
                           <LogOut size={40} color="#e11d48" />
                         </View>
                         <Text
-                          style={[s.name, { color: ink, textAlign: "center" }]}
+                          style={[s.name, titleTypography(dark), { textAlign: "center" }]}
                         >
                           Log Out of Resident Portal?
                         </Text>
@@ -2563,7 +2565,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  name: { fontFamily: "PlayfairBlack", fontSize: 24, lineHeight: 30 },
+  name: { fontSize: 24, lineHeight: 30 },
   role: {
     alignSelf: "flex-start",
     color: "#047857",
@@ -2634,7 +2636,6 @@ const s = StyleSheet.create({
   back: { flexDirection: "row", alignItems: "center", minHeight: 44 },
   backText: { color: "#059669", fontFamily: "JakartaBold", fontSize: 13 },
   sectionTitle: {
-    fontFamily: "JakartaExtra",
     fontSize: 11,
     textTransform: "uppercase",
     flex: 1,

@@ -35,6 +35,7 @@ function harness(hideFails = false) {
   '../lib/session': {useSession: () => state},
   '../lib/community': {useCommunity: () => community},
   '../components/ui': {colors: {cream: '#f3ebdc', ink: '#123'}},
+  '../components/titleTypography': {titleTypography: () => ({fontFamily: 'NunitoExtraBold'})},
   'expo-router': {Stack: stack},
   'expo-font': {useFonts: () => [!fontError, fontError ? Error('Font unavailable') : null]},
  });

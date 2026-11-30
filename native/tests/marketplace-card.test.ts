@@ -22,7 +22,7 @@ vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/social/Social
 }});
 function nodes(node:any,predicate:(n:any)=>boolean):any[]{if(!node||typeof node!=='object')return[];return[...(predicate(node)?[node]:[]),...[node.props?.children].flat(Infinity).flatMap(x=>nodes(x,predicate))];}
 const item={id:'fixture',author:'Alex Resident',price:'FREE',sold:false,comments:[],title:'Chair',description:'Pickup instructions remain here'};
-const handlers={onAction:async()=>true,onMessage(){}};
+const handlers={onAction:async()=>true,onMessage(){},removals:new Map()};
 test('listing card places availability in footer and frees seller-name space',()=>{
  const root=e.SocialFeed({posts:[],listings:[item],user:null,view:'listing',setView(){},loading:false,error:'',retry(){},busy:false,reactionsReady:true,unread:0,onCreate(){},onOpen(){},onMedia(){},onInbox(){},...handlers});
  const list=nodes(root,n=>n.type==='FlatList')[0];const card=list.props.renderItem({item});
@@ -30,6 +30,10 @@ test('listing card places availability in footer and frees seller-name space',()
  assert.equal(nodes(header,n=>n.props?.label==='Available').length,0);
  const author=nodes(header,n=>n.type==='Copy'&&n.props.children==='Alex Resident')[0];
  assert.ok(author);assert.equal(author.props.numberOfLines,undefined,'Long names may wrap');
+ const listingTitle=nodes(card,n=>n.type==='Copy'&&n.props.children==='Chair')[0];
+ assert.equal(listingTitle.props.title,true);
+ assert.equal(author.props.title,undefined,'Seller attribution retains its original text style');
+ assert.equal(listingTitle.props.numberOfLines,undefined,'Long titles may wrap');
  const sellerRow=header.props.children[0];assert.equal(sellerRow.props.style.at(-1).minWidth,0);assert.equal(sellerRow.props.style.at(-1).flexWrap,'nowrap');
  const footer=e.ListingActions(card.props.children.at(-1).props);
  assert.equal(nodes(footer,n=>n.props?.label==='Available')[0].props.tone,'green');

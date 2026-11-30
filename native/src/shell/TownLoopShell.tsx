@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import {useInboxPush} from '../notifications/InboxPushProvider';
 import { tabSelectionFeedback } from "../motion/haptics";
 import { dockBubble } from "./dockGeometry";
@@ -236,23 +237,21 @@ export function PortalHeader({
           <Text
             accessibilityRole="header"
             style={{
-              fontFamily: "PlayfairBlack",
+              ...titleTypography(dark),
               fontSize: 30,
               lineHeight: 30,
               letterSpacing: -0.75,
-              color: ink,
             }}
           >
             {greeting},
           </Text>
           <Text
             style={{
-              fontFamily: "PlayfairBlack",
+              ...titleTypography(dark),
               fontSize: 30,
               lineHeight: 29,
               marginTop: 4,
               letterSpacing: -0.75,
-              color: dark ? "#34d399" : "#000",
             }}
           >
             {name.split(" ")[0] || "Resident"}

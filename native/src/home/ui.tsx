@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import { ScrollView, TextInput } from '../keyboard/KeyboardScrollView';
 import { SystemBars } from "../components/SystemBars";
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, withSpring, runOnJS, cancelAnimation } from "react-native-reanimated";
@@ -52,12 +53,15 @@ export function usePalette() {
 export function Txt({
   style,
   bold = false,
+  title = false,
   ...props
-}: TextProps & { bold?: boolean }) {
+}: TextProps & { bold?: boolean; title?: boolean }) {
+  const dark = useContext(Theme);
   const p = usePalette();
   return (
     <Text
       {...props}
+      accessibilityRole={props.accessibilityRole ?? (title ? "header" : undefined)}
       style={[
         {
           fontFamily: bold ? "JakartaBold" : "Jakarta",
@@ -66,6 +70,7 @@ export function Txt({
           color: p.ink,
         },
         style,
+        (title || props.accessibilityRole === "header") && titleTypography(dark),
       ]}
     />
   );

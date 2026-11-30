@@ -165,6 +165,7 @@ export function PdfReader({
             <Copy
               numberOfLines={1}
               weight="serif"
+              titleOnDark
               style={{ fontSize: 14, color: "#f5f5f4" }}
             >
               {config.editionTitle}

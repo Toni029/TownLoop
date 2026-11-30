@@ -108,16 +108,15 @@ function HomeContent({
             <View style={{ flex: 1 }}>
               <Txt
                 accessibilityRole="header"
-                style={{ fontFamily: "Playfair", fontSize: 30, lineHeight: 34 }}
+                style={{ fontSize: 30, lineHeight: 34 }}
               >
                 {greeting},
               </Txt>
               <Txt
+                title
                 style={{
-                  fontFamily: "Playfair",
                   fontSize: 30,
                   lineHeight: 36,
-                  color: dark ? "#34d399" : "#000",
                 }}
               >
                 {name.split(" ")[0] || "Resident"}

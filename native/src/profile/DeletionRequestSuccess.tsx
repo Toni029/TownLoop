@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import {useEffect,useRef,useState} from 'react';
 import {Animated,Easing,StyleSheet,Text,View} from 'react-native';
 import {Check,Trash2,UserRound} from 'lucide-react-native';
@@ -37,7 +38,7 @@ export function DeletionRequestSuccess({onDone}:{onDone:()=>void}){
    <Animated.View style={[s.check,{opacity:progress.interpolate({inputRange:[0,0.82,1],outputRange:[0,0,1]}),transform:[{scale:progress.interpolate({inputRange:[0,0.82,1],outputRange:[0.8,0.8,1]})}]}]}><Check size={22} color="#fff" strokeWidth={3}/></Animated.View>
   </View>
   {finished && <View style={s.message} accessibilityLiveRegion="polite">
-   <Text accessibilityRole="header" style={s.title}>Thank you for being part of our community!</Text>
+   <Text accessibilityRole="header" style={[s.title,titleTypography()]}>Thank you for being part of our community!</Text>
    <Text style={s.body}>{"Your account deletion request has been submitted successfully.\n\nWe appreciate the time you've spent with TownLoop and hope to see you again someday."}</Text>
    <MotionPressable accessibilityRole="button" onPress={onDone} style={s.done}><Text style={s.doneText}>Done</Text></MotionPressable>
   </View>}

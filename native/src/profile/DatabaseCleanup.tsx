@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import {ActivityIndicator,Pressable,Text,View} from 'react-native';
 import {AlertTriangle,Check,ChevronRight,ShieldCheck,Trash2} from 'lucide-react-native';
 import {TextInput} from '../keyboard/KeyboardScrollView';
@@ -19,7 +20,7 @@ export function DatabaseCleanup({controller:c,dark}:{controller:DatabaseCleanupC
   return <View style={{gap:16,width:'100%',maxWidth:760,alignSelf:'center'}}>
     <View style={{flexDirection:'row',alignItems:'center',gap:12}}>
       <View style={{padding:12,borderRadius:14,backgroundColor:dark?'#4c1825':'#fff1f2'}}><Trash2 size={24} color={dark?'#fda4af':'#be123c'}/></View>
-      <View style={{flex:1}}><Text accessibilityRole="header" style={font(22,true)}>Database Cleanup</Text><Text style={{...font(12),color:muted}}>{CLEANUP_READ_ONLY_RELEASE?'Admin only · Read-only inventory':'Admin only · Permanent community data removal'}</Text></View>
+      <View style={{flex:1}}><Text accessibilityRole="header" style={[font(22,true),titleTypography(dark)]}>Database Cleanup</Text><Text style={{...font(12),color:muted}}>{CLEANUP_READ_ONLY_RELEASE?'Admin only · Read-only inventory':'Admin only · Permanent community data removal'}</Text></View>
     </View>
     <View style={[panel,{borderColor:dark?'#854d0e':'#fcd34d',backgroundColor:dark?'#302718':'#fffbeb'}]}>
       <View style={{flexDirection:'row',gap:8,alignItems:'center'}}><AlertTriangle size={19} color={dark?'#fcd34d':'#92400e'}/><Text style={{...font(14,true),flex:1}}>{CLEANUP_READ_ONLY_RELEASE?'Read-only preview. Nothing will be deleted.':'Review carefully. This cannot be undone.'}</Text></View>
@@ -27,7 +28,7 @@ export function DatabaseCleanup({controller:c,dark}:{controller:DatabaseCleanupC
     </View>
     {!!c.error&&<View accessibilityRole="alert" style={[panel,{borderColor:'#fb7185'}]}><Text style={{...font(),color:dark?'#fda4af':'#9f1239'}}>{c.error}</Text>{c.needsStatus&&<Text style={{...font(12),color:muted}}>The last response could not be verified. Counts below are the last verified status. Refresh status before confirming or resuming; do not assume the request failed.</Text>}</View>}
     {!job&&<View style={panel}>
-      <Text accessibilityRole="header" style={font(16,true)}>{CLEANUP_READ_ONLY_RELEASE?'Choose categories to review':'1. Choose what to remove'}</Text>
+      <Text accessibilityRole="header" style={[font(16,true),titleTypography(dark)]}>{CLEANUP_READ_ONLY_RELEASE?'Choose categories to review':'1. Choose what to remove'}</Text>
       <Text style={{...font(12),color:muted}}>Each category is independent. All options start unchecked.</Text>
       {CLEANUP_CATEGORIES.map(category=>{
         const checked=c.selected.includes(category.key);
@@ -41,7 +42,7 @@ export function DatabaseCleanup({controller:c,dark}:{controller:DatabaseCleanupC
     </View>}
     {!!job&&<>
       <View style={panel}>
-        <Text accessibilityRole="header" style={font(16,true)}>{confirming?'2. Confirm permanent deletion':'Selected inventory & progress'}</Text>
+        <Text accessibilityRole="header" style={[font(16,true),titleTypography(dark)]}>{confirming?'2. Confirm permanent deletion':'Selected inventory & progress'}</Text>
         <View accessibilityLiveRegion="polite" style={{gap:8}}>
           <Text style={{...font(13,true),color:job.state==='completed_with_holds'?(dark?'#fcd34d':'#92400e'):ink}}>{cleanupOutcome(job)}</Text>
           {!!job.message&&<Text style={{...font(12),color:muted}}>{job.message}</Text>}

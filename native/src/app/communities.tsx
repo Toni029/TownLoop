@@ -1,3 +1,4 @@
+import { titleTypography } from "../components/titleTypography";
 import { ScrollView } from '../keyboard/KeyboardScrollView';
 import { ScreenSystemBars } from "../components/SystemBars";
 import { useState } from "react";
@@ -155,7 +156,7 @@ export default function Communities() {
                   accessibilityRole="header"
                   style={{
                     ...text(wide ? 30 : 24, true),
-                    fontFamily: "JakartaExtra",
+                    ...titleTypography(dark),
                     letterSpacing: -0.6,
                     textAlign: "center",
                     lineHeight: wide ? 36 : 30,

@@ -133,7 +133,7 @@ export function Weather({visible=true}:{visible?:boolean}={}) {
         <Row style={{ gap: 6, flexShrink: 1 }}>
           <MapPin color="#047857" size={14} />
           <Txt
-            bold
+            title
             style={{
               fontSize: 12,
               lineHeight: 16,

@@ -302,7 +302,7 @@ function Activity({
     <Box>
       <Row>
         <Icon size={20} color={categoryColors[e.category]} />
-        <Txt bold style={{ fontSize: 14, lineHeight: 20, flex: 1 }}>
+        <Txt title style={{ fontSize: 14, lineHeight: 20, flex: 1 }}>
           {e.title}
         </Txt>
       </Row>
