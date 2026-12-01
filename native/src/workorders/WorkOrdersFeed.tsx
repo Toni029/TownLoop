@@ -349,6 +349,9 @@ const OrderCard = memo(function OrderCard({
     } catch (e) { setTranslationError(e instanceof Error ? e.message : 'Unable to translate. Please retry.'); }
     finally { translationLock.current = false; setTranslating(false); }
   }
+  // Keep the detail editor after its first open so closing preserves drafts and the exit animation.
+  const [hasOpened, setHasOpened] = useState(expanded);
+  if (expanded && !hasOpened) setHasOpened(true);
   const [confirm, setConfirm] = useState(false);
   const [composerFor,setComposerFor]=useState<string|null>(null);
   const [deleteComment, setDeleteComment] = useState<string | null>(null);
@@ -606,7 +609,7 @@ const OrderCard = memo(function OrderCard({
       </View>
       {!!translationError && canTranslateWorkOrder(user) && <ErrorNotice message={translationError} />}
       <DeleteFeedback entry={removal} />
-      <Collapsible open={expanded}>
+      {(expanded || hasOpened) && <Collapsible open={expanded}>
         <View
           style={[
             s.row,
@@ -882,7 +885,7 @@ const OrderCard = memo(function OrderCard({
             )}
           </View>
         )}
-      </Collapsible>
+      </Collapsible>}
       {composerFor===editorKey&&expanded&&!q.done&&isCrew(user)&&canTranslateWorkOrder(user)&&(
         <TranslationComposer key={`${user?.id}/${order.id}/${editorKey}`} user={user} draft={reply} disabled={disabled} onClose={()=>setComposerFor(null)}
           onUse={text=>{if(mounted.current&&!disabled)setReply(text);}}/>
