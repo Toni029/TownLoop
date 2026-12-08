@@ -70,7 +70,7 @@ export function UploadEdition({
       if (stopped || touching || AppState.currentState !== 'active') return;
       touching = true;
       try { await touchNewsletterDraft(activeDraftId); }
-      catch (e) { if (!stopped) setError(e instanceof Error ? e.message : 'Unable to refresh upload activity.'); }
+      catch { /* The background heartbeat must not replace the analysis or publish status. */ }
       finally { touching = false; }
     };
     void touch();

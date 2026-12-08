@@ -12,6 +12,7 @@ import {
 } from "firebase/firestore";
 import { deleteObject, ref } from "firebase/storage";
 import type { NewsletterConfig } from "../models";
+import type { RetainedEdition } from "./drafts";
 import { app, auth, db, storage } from "../lib/firebase";
 import { approvedUser } from "./actions";
 import { assemblePdf, editionKey, hasUploadedNewsletter } from "./model";
@@ -210,7 +211,8 @@ export async function stageEdition(
   return metadata;
 }
 export async function finishEdition(
-  metadata: NewsletterConfig & { totalChunks: number; totalSize: number },
+  metadata: NewsletterConfig & { totalChunks: number; totalSize: number } &
+    Partial<Pick<RetainedEdition, "retainedAt" | "partial" | "discardPending" | "confirmedChunks">>,
   expectedKey: string,
   items: {
     id: string;
@@ -219,7 +221,9 @@ export async function finishEdition(
   }[] = [],
 ) {
   await approvedUser(true);
-  const config = metadata;
+  // Recovery-only fields belong to the uploader, outside Firestore's edition schema.
+  const { retainedAt: _retainedAt, partial: _partial, discardPending: _discardPending,
+    confirmedChunks: _confirmedChunks, ...config } = metadata;
   await runTransaction(db, async (tx) => {
     const pointer = doc(db, "newsletters", "current");
     const old = await tx.get(pointer);
@@ -233,12 +237,12 @@ export async function finishEdition(
       );
     for (const item of items)
       tx.set(doc(db, item.collection, item.id), item.data);
-    tx.set(doc(db, "newsletters", config.id), { ...metadata, uploadState: "published" });
+    tx.set(doc(db, "newsletters", config.id), { ...config, uploadState: "published" });
     // PDF bytes live at the immutable edition id. Publishing only the pointer
     // stays below Firestore's 10 MiB transaction limit for the real 16 MiB issue.
     // Web useNewsletterPdf already resolves config.id before its legacy fallback.
     tx.set(pointer, {
-      ...metadata,
+      ...config,
       uploadState: "published",
       hasFirestoreBlob: false,
       totalChunks: 0,
