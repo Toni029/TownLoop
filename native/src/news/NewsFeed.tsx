@@ -56,7 +56,7 @@ export type NewsAction =
         | "pin";
     }
   | { type: "rsvp" | "editEvent" | "deleteEvent"; event: CommunityRsvpEvent }
-  | { type: "deleteHighlight"; highlight: PinnedHighlight };
+  | { type: "deleteHighlight" | "editHighlight"; highlight: PinnedHighlight };
 export type FeedProps = {
   events: CommunityRsvpEvent[];
   highlights: PinnedHighlight[];
@@ -610,8 +610,16 @@ export function NewsFeed({
                         right: 8,
                         top: 8,
                         zIndex: 1,
+                        flexDirection: "row",
+                        gap: 4,
                       }}
                     >
+                      <IconAction
+                        label={`Edit highlight "${h.title}"`}
+                        icon={Edit3}
+                        onPress={() => onAction({ type: "editHighlight", highlight: h })}
+                        disabled={busy}
+                      />
                       <IconAction
                         label={`Unpin highlight "${h.title}"`}
                         icon={Trash2}
@@ -627,7 +635,7 @@ export function NewsFeed({
                     style={[
                       s.row,
                       {
-                        paddingRight: manager ? 32 : 0,
+                        paddingRight: manager ? 76 : 0,
                         justifyContent: "space-between",
                       },
                     ]}
@@ -644,7 +652,7 @@ export function NewsFeed({
                   <Copy
                     weight="bold"
                     title
-                    style={{ fontSize: 20, lineHeight: 28, paddingRight: manager ? 32 : 0 }}
+                    style={{ fontSize: 20, lineHeight: 28, paddingRight: manager ? 76 : 0 }}
                   >
                     {h.title}
                   </Copy>

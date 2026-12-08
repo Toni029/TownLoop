@@ -8,6 +8,7 @@ import { useSession } from "../lib/session";
 import type {
   CommunityRsvpEvent,
   NewsletterConfig,
+  PinnedHighlight,
   UserProfile,
 } from "../models";
 import { NewsFeed, type NewsAction } from "./NewsFeed";
@@ -40,6 +41,7 @@ export default function NewsScreen() {
     type: "event" | "highlight";
     id: string;
     event?: CommunityRsvpEvent;
+    highlight?: PinnedHighlight;
   } | null>(null);
   const [reader, setReader] = useState<NewsletterConfig | null>(null);
   const [analysis, setAnalysis] = useState<NewsletterConfig | null>(null);
@@ -121,6 +123,9 @@ export default function NewsScreen() {
       case "pin":
         setEditor({ type: "highlight", id: newNewsId("community_highlights") });
         break;
+      case "editHighlight":
+        setEditor({ type: "highlight", id: action.highlight.id, highlight: action.highlight });
+        break;
       case "rsvp":
         void perform(() => setRsvp(action.event));
         break;
@@ -155,8 +160,9 @@ export default function NewsScreen() {
       )}
       {manager && editor?.type === "highlight" && (
         <HighlightEditor
+          highlight={editor.highlight}
           onClose={() => setEditor(null)}
-          onSave={(draft) => saveHighlight(editor.id, draft)}
+          onSave={(draft) => saveHighlight(editor.id, draft, !!editor.highlight)}
         />
       )}
       {manager && analysis && (

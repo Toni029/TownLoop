@@ -98,12 +98,25 @@ export async function saveEvent(
 export async function saveHighlight(
   id: string,
   draft: Omit<PinnedHighlight, "id">,
+  editing = false,
 ) {
   await approvedUser(true);
-  await setDoc(doc(db, "community_highlights", id), {
-    ...draft,
-    createdAt: Date.now(),
+  const reference = doc(db, "community_highlights", id);
+  const patch = {
+    title: draft.title,
+    category: draft.category,
+    authorLabel: draft.authorLabel,
+    description: draft.description,
     updatedAt: serverTimestamp(),
+  };
+  if (!editing) {
+    await setDoc(reference, { ...patch, createdAt: Date.now() });
+    return;
+  }
+  await runTransaction(db, async (tx) => {
+    const current = await tx.get(reference);
+    if (!current.exists()) throw new Error("This highlight was removed.");
+    tx.update(reference, { ...patch, ...(current.data().isAiExtracted ? { summary: patch.description } : {}) });
   });
 }
 export async function removeNewsItem(

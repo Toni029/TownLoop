@@ -253,7 +253,8 @@ export async function finishEdition(
       throw Error("This upload changed or was canceled. Nothing was published.");
     for (const item of items)
       tx.set(doc(db, item.collection, item.id), item.data);
-    tx.set(draft, { ...fields, uploadState: "published", updatedAt: serverTimestamp() });
+    // Preserve server-only draft metadata, including the analysis heartbeat.
+    tx.update(draft, { ...fields, uploadState: "published", updatedAt: serverTimestamp() });
     // PDF bytes live at the immutable edition id. Publishing only the pointer
     // stays below Firestore's 10 MiB transaction limit for the real 16 MiB issue.
     // Web useNewsletterPdf already resolves config.id before its legacy fallback.

@@ -192,16 +192,18 @@ export function EventEditor({
   );
 }
 export function HighlightEditor({
+  highlight,
   onSave,
   onClose,
 }: {
+  highlight?: PinnedHighlight;
   onSave: (draft: Omit<PinnedHighlight, "id">) => Promise<void>;
   onClose: () => void;
 }) {
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("Facility Update");
-  const [authorLabel, setAuthor] = useState("Pinned by Management");
-  const [description, setDescription] = useState("");
+  const [title, setTitle] = useState(highlight?.title ?? "");
+  const [category, setCategory] = useState(highlight?.category ?? "Facility Update");
+  const [authorLabel, setAuthor] = useState(highlight?.authorLabel ?? "Pinned by Management");
+  const [description, setDescription] = useState(highlight?.description || highlight?.summary || "");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
@@ -230,7 +232,7 @@ export function HighlightEditor({
   }
   return (
     <NewsDialog
-      title="Create Pinned Highlight"
+      title={highlight ? "Edit Pinned Highlight" : "Create Pinned Highlight"}
       tone="amber"
       icon={Pin}
       subtitle="Pin a high-priority announcement to the Community Bulletin"
@@ -264,7 +266,7 @@ export function HighlightEditor({
       />
       {!!error && <ErrorNotice message={error} />}
       <Action
-        label={busy ? "Saving…" : "Pin Highlight"}
+        label={busy ? "Saving…" : highlight ? "Save Changes" : "Pin Highlight"}
         icon={Pin}
         tone="amber"
         onPress={() => void save()}
