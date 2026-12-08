@@ -14,7 +14,7 @@ export async function discardNewsletterDraft(id: string) {
         throw error;
     }
 }
-/** A server timestamp/updateTime keeps an actively reviewed draft out of the 24h sweep. */
+/** Refresh Firestore updateTime for the abandonment sweep using the allowed timestamp field. */
 export async function touchNewsletterDraft(id: string) {
     await approvedUser(true);
     pdfId(id);
@@ -22,6 +22,6 @@ export async function touchNewsletterDraft(id: string) {
         const ref=doc(db,'newsletters',id),snapshot=await tx.get(ref);
         if (!snapshot.exists()) return; // Never invent a parent for a legacy orphan.
         if (!['uploading','uploaded'].includes(snapshot.data().uploadState)) throw Error('This PDF is no longer an active upload. Return to News.');
-        tx.update(ref,{draftActivityAt:serverTimestamp()});
+        tx.update(ref,{updatedAt:serverTimestamp()});
     });
 }
