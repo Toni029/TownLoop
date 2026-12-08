@@ -59,7 +59,7 @@ function client(uid) {
       './actions': { approvedUser: async () => ({ id: uid }) },
       '../lib/firebase': { auth: { currentUser: { uid } } },
       './pdfTransfer': { PDF_PREFIX: 'data:application/pdf;base64,', PDF_CHUNK_BYTES: 480 * 1024 },
-      './firestorePdf': { pdfId: value => value, pdfReceipts: async id => id === 'december-fixture' ? [{ index: 0, sha256: 'f'.repeat(64), totalChunks: 1, totalSize: 44 }] : [] },
+      './firestorePdf': { pdfId: value => value, pdfReceipts: async id => ['december-fixture', 'without-ai'].includes(id) ? [{ index: 0, sha256: 'f'.repeat(64), totalChunks: 1, totalSize: 44 }] : [] },
       './model': { editionKey: data => data?.id || '' },
     };
     new Function('require', 'module', 'exports', code)(name => imports[name] || {}, module, module.exports);
@@ -116,4 +116,16 @@ test('a verified upload can publish only through the explicit atomic publish cal
   assert.equal(draft.uploadBudgetId.stringValue, uploaded.uploadBudgetId);
   assert.equal(draft.totalChunks.integerValue, '1');
   for (const item of items) assert.equal((await get(item.collection + '/' + item.id)).status, 200);
+});
+
+test('AI-off publication replaces the reviewed pointer without creating synthetic events', async () => {
+  const edition = { ...uploaded, id: 'without-ai', pdfUrl: 'firestore:without-ai', fileUrl: 'firestore:without-ai' };
+  await seed('newsletters/without-ai', edition);
+  const manager = client('manager').load('native/src/news/edition.ts');
+  await assert.rejects(manager.finishEdition(edition, 'stale-pointer'), /administrator changed/);
+  assert.equal((await (await get('newsletters/current')).json()).fields.id.stringValue, 'december-fixture');
+  await manager.finishEdition(edition, 'december-fixture');
+  await manager.finishEdition(edition, 'december-fixture');
+  assert.equal((await (await get('newsletters/current')).json()).fields.id.stringValue, 'without-ai');
+  assert.equal((await (await get('newsletters/december-fixture')).json()).fields.uploadState.stringValue, 'published');
 });
