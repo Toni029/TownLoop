@@ -43,7 +43,7 @@ test('newsletter cleanup eligibility, fences, idempotency, crash recovery and au
  const many=await seed('many',{sourceBytes:480*1024*100+10,totalChunks:101,totalSize:encodedSize(480*1024*100+10)});const m=(await many.get()).data(),batch=db.batch();for(let i=1;i<101;i++)batch.set(many.collection('chunks').doc(String(i)),{index:i,totalChunks:101,totalSize:m.totalSize,data:'fixture'});await batch.commit();
  let rounds=0;const afterBatch=new Proxy(db,{get(target,key){if(key==='runTransaction')return fn=>{if(++rounds===3)throw Error('fixture batch interruption');return target.runTransaction(fn);};const v=target[key];return typeof v==='function'?v.bind(target):v;}});
  await assert.rejects(purgeDraft(afterBatch,'many',{reason:'discarded',actor:'manager',enabled:true}),/batch interruption/);assert.equal((await many.collection('chunks').get()).size,1);assert.equal(await exists('newsletters/many'),true);assert.equal((await purgeDraft(db,'many',{enabled:true})).purged,true);assert.equal((await many.collection('chunks').get()).size,0);
- await seed('concurrent');const results=await Promise.all([purgeDraft(db,'concurrent',{reason:'discarded',actor:'manager',enabled:true}),purgeDraft(db,'concurrent',{reason:'discarded',actor:'vip',enabled:true})]);assert.ok(results.every(r=>r.purged));
+ await seed('concurrent');const results=await Promise.all([purgeDraft(db,'concurrent',{reason:'discarded',actor:'manager',enabled:true}),purgeDraft(db,'concurrent',{reason:'discarded',actor:'manager',enabled:true})]);assert.ok(results.every(r=>r.purged));
  assert.equal(await exists('newsletters/published/chunks/0'),true);
 });
 function token(uid){const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),now=Math.floor(Date.now()/1000);return enc({alg:'none',typ:'JWT'})+'.'+enc({iss:`https://securetoken.google.com/${project}`,aud:project,sub:uid,user_id:uid,iat:now,exp:now+3600,auth_time:now,firebase:{sign_in_provider:'password'}})+'.';}
@@ -108,4 +108,70 @@ test('deployed-rules candidate requires the original reservation for an atomic p
  assert.equal((await purgeDraft(db,held,{enabled:true,reason:'discarded',actor:'manager'})).purged,true);
  assert.equal((await publish(held,ticket)).status,403);
  assert.equal((await db.doc('newsletters/current').get()).data().id,id);
+});
+
+test('temporary cleanup protects concurrent owners, removes exact receipts, and excludes historical evidence',async()=>{
+ const target='temporary-owned',other='another-active',ticket='b'.repeat(64);
+ await seed(target,{uploadBudgetId:ticket});
+ await seed(other,{uploadedBy:'vip'});
+ await db.doc('safety_limits/manager').set({pdfUploads:{[ticket]:{uid:'manager',newsletterId:target,status:'issued'},keep:{uid:'manager',newsletterId:'unrelated',status:'issued'}}});
+ await assert.rejects(purgeDraft(db,target,{actor:'vip',reason:'discarded',enabled:true}),/Only the uploader/);
+ assert.equal(await exists('newsletters/'+target+'/chunks/0'),true);
+ await db.doc('newsletter_analysis_jobs/held-temp-result').set({newsletterId:target,ownerUid:'manager',state:'failed',evidenceHold:true});
+ await assert.rejects(purgeDraft(db,target,{actor:'manager',reason:'discarded',enabled:true}),/protected/);
+ await db.doc('newsletter_analysis_jobs/held-temp-result').delete();
+ assert.equal((await purgeDraft(db,target,{actor:'manager',reason:'discarded',enabled:true})).purged,true);
+ assert.equal(await exists('newsletters/'+other+'/chunks/0'),true);
+ const receipts=(await db.doc('safety_limits/manager').get()).data().pdfUploads;
+ assert.equal(receipts[ticket],undefined);
+ assert.equal(receipts.keep.newsletterId,'unrelated');
+});
+
+test('a canceled pre-manifest upload fences delayed writes using its owned reservation',async()=>{
+ const id='temporary-before-first-write',ticket='c'.repeat(64);
+ await db.doc('safety_limits/manager').set({pdfUploads:{[ticket]:{uid:'manager',newsletterId:id,status:'issued'}}},{merge:true});
+ assert.equal((await purgeDraft(db,id,{actor:'vip',reason:'discarded',enabled:true})).notStarted,true);
+ assert.equal(await exists('database_cleanup_fences/newsletters/records/'+id),false);
+ assert.equal((await purgeDraft(db,id,{actor:'manager',reason:'discarded',enabled:true})).purged,true);
+ assert.equal(await exists('database_cleanup_fences/newsletters/records/'+id),true);
+ assert.equal(await exists('newsletters/'+id),false);
+});
+
+test('periodic expiration cleans failed and offline drafts while preserving active leases, fresh uploads and published content',async()=>{
+ await db.doc('newsletter_cleanup_control/sweep').delete();
+ const now=Date.now()+AGE_MS+30000;
+ await seed('temp-expired-queue');
+ await db.doc('newsletter_analysis_jobs/temp-expired').set({newsletterId:'temp-expired-queue',ownerUid:'manager',state:'queued',expiresAt:new Date(now-1),updatedAt:new Date(now-AGE_MS-1)});
+ await seed('temp-active-lease');
+ await db.doc('newsletter_analysis_jobs/temp-active').set({newsletterId:'temp-active-lease',ownerUid:'manager',state:'running',lease:'active',leaseUntil:new Date(now+1000),updatedAt:new Date(now-1000),expiresAt:new Date(now+10000)});
+ await seed('temp-final-failure');
+ await db.doc('newsletter_analysis_jobs/temp-final').set({newsletterId:'temp-final-failure',ownerUid:'manager',state:'failed',updatedAt:new Date(now-500),expiresAt:new Date(now+10000)});
+ await seed('temp-retained-evidence',{retentionHold:true});
+ const checked=new Set();
+ const s=await sweepDrafts(db,{enabled:true,now,assertStorageEmpty:async id=>checked.add(id)});
+ assert.ok(s.purged>=2);
+ assert(checked.has('temp-expired-queue')&&checked.has('temp-final-failure'));
+ assert.equal(await exists('newsletters/temp-expired-queue/chunks/0'),false);
+ assert.equal(await exists('newsletter_analysis_jobs/temp-final'),false);
+ assert.equal(await exists('newsletters/temp-active-lease/chunks/0'),true);
+ assert.equal(await exists('newsletters/temp-retained-evidence/chunks/0'),true);
+ assert.equal(await exists('newsletters/published/chunks/0'),true);
+});
+
+test('scheduler may clear an exactly approved abandonment before 24 hours and refuses revised drafts',async()=>{
+ const id='confirmed-abandoned',jobId='confirmed-abandoned-job';
+ const ref=await seed(id);
+ const job=db.doc('newsletter_analysis_jobs/'+jobId);
+ const now=Date.now();
+ await job.set({newsletterId:id,ownerUid:'manager',state:'succeeded',updatedAt:new Date(now)});
+ const time=(await ref.get()).updateTime;
+ const approvedAbandonment={id,jobId,ownerUid:'manager',sourceBytes:10,totalChunks:1,jobUpdatedAt:now,
+  draftVersion:`${time.seconds}:${time.nanoseconds}`,validUntil:now+60000};
+ const opts={enabled:true,reason:'approved-abandonment',approvedAbandonment};
+ await assert.rejects(purgeDraft(db,id,{...opts,approvedAbandonment:{...approvedAbandonment,draftVersion:'old:0'}}),/approval no longer matches/);
+ await assert.rejects(purgeDraft(db,id,{...opts,approvedAbandonment:{...approvedAbandonment,ownerUid:'vip'}}),/approval no longer matches/);
+ assert.equal(await exists('newsletters/'+id+'/chunks/0'),true);
+ assert.equal((await purgeDraft(db,id,opts)).purged,true);
+ assert.equal(await exists('newsletter_analysis_jobs/'+jobId),false);
+ assert.equal((await purgeDraft(db,id,opts)).purged,true);
 });

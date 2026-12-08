@@ -1,4 +1,6 @@
 import { titleTypography } from "../components/titleTypography";
+import { useEffect } from "react";
+import { removeAbandonedNewsletterCopies } from "../news/uploadCache";
 import {AccountDeletionNotice} from '../profile/AccountDeletionNotice';
 import { InboxPushProvider } from '../notifications/InboxPushProvider';
 import { AppErrorBoundary } from "../monitoring/AppErrorBoundary";
@@ -55,6 +57,7 @@ function Navigation({ fontsReady }: { fontsReady: boolean }) {
   );
 }
 export default function Root() {
+  useEffect(() => { void removeAbandonedNewsletterCopies(); }, []);
   const [fonts, error] = useFonts({
     NunitoBold: require("../../assets/fonts/Nunito_700Bold.ttf"),
     NunitoExtraBold: require("../../assets/fonts/Nunito_800ExtraBold.ttf"),

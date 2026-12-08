@@ -10,18 +10,13 @@ test('account changes and closing stop client polling without cancelling the tru
  const {api,auth}=load();let calls=0;
  await assert.rejects(api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{fetcher:async()=>{calls++;return ok({jobId:id,state:'running'});},wait:async()=>{auth.currentUser={uid:'other'};}}),/account changed/);assert.equal(calls,1);
  auth.currentUser={uid:'manager',getIdToken:async()=> 'fixture'};const controller=new AbortController();calls=0;
- await assert.rejects(api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{signal:controller.signal,fetcher:async()=>{calls++;return ok({jobId:id,state:'running'});},wait:async()=>controller.abort()}),/continues securely/);assert.equal(calls,1);
+ await assert.rejects(api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{signal:controller.signal,fetcher:async()=>{calls++;return ok({jobId:id,state:'running'});},wait:async()=>controller.abort()}),/canceled/);assert.equal(calls,1);
 });
 test('useful worker failure is displayed; temporary network failures retry only the reference',async()=>{
- const {api}=load();await assert.rejects(api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{fetcher:async()=>ok({jobId:id,state:'failed',error:'Gemini quota reached. Retry saved groups later.'})}),/quota reached/);
+ const {api}=load();await assert.rejects(api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{fetcher:async()=>ok({jobId:id,state:'failed',error:'Gemini quota reached. Retry saved groups later.'})}),/could not complete/);
  let calls=0;const result=await api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{wait:async()=>{},fetcher:async()=>{if(++calls===1)throw Error('temporary DNS');return ok({jobId:id,state:'succeeded',result:{ready:true}});}});assert.equal(result.ready,true);assert.equal(calls,2);
 });
 
-test('reconnecting only reads saved progress/results and never starts or retries a job',async()=>{
- const {api}=load(),methods=[];const result=await api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{resumeOnly:true,wait:async()=>{},fetcher:async(url,opts)=>{methods.push(opts.method);return ok({job:{jobId:id,state:'succeeded',result:{saved:true}}});}});assert.deepEqual(result,{saved:true});assert.deepEqual(methods,['GET']);
- const job=await api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{findOnly:true,fetcher:async()=>ok({job:{jobId:id,state:'failed',error:'Saved failure'}})});assert.equal(job.state,'failed');
-});
-
 test('backgrounding suspends status HTTP calls until foreground without starting another job',async()=>{
- const {api,appState}=load();let listener,calls=0;appState.currentState='background';appState.addEventListener=(_type,fn)=>{listener=fn;return{remove:()=>{}};};const pending=api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{resumeOnly:true,fetcher:async()=>{calls++;return ok({job:{jobId:id,state:'succeeded',result:{saved:true}}});}});await new Promise(r=>setImmediate(r));assert.equal(calls,0);appState.currentState='active';listener('active');assert.deepEqual(await pending,{saved:true});assert.equal(calls,1);
+ const {api,appState}=load();let listener,calls=0;appState.currentState='background';appState.addEventListener=(_type,fn)=>{listener=fn;return{remove:()=>{}};};const pending=api.analyzeInBackground('https://api.test',{newsletterId:'retained'},'manager',{fetcher:async()=>{calls++;return ok({jobId:id,state:'succeeded',result:{saved:true}});}});await new Promise(r=>setImmediate(r));assert.equal(calls,0);appState.currentState='active';listener('active');assert.deepEqual(await pending,{saved:true});assert.equal(calls,1);
 });

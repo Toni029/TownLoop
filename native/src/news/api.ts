@@ -38,7 +38,7 @@ export async function newsletterFetch(url: string, init: RequestInit = {}, fetch
         try { return await fetcher(alternate + suffix, init); }
         catch (fallbackError) {
             if (init.signal?.aborted) throw fallbackError;
-            throw Error('TownLoop could not connect to its newsletter service. Check Wi-Fi or mobile data and retry. Your retained PDF and saved analysis progress have not been removed.');
+            throw Error('TownLoop could not connect to its newsletter service. Check Wi-Fi or mobile data and retry.');
         }
     }
 }
@@ -66,10 +66,10 @@ export async function preflightAnalysis(bytes = 0, requireJobs = false) {
         if (response.status === 401 || response.status === 403)
             throw Error('Your account could not be authorized for newsletter analysis. Sign in with an approved Admin/VIP account.');
         if (!response.ok || value?.service !== 'townloop-newsletter' || value.projectId !== 'cc-livingcommunity-app' || value.database !== '(default)' || value.version !== 1)
-            throw Error('The newsletter analysis service is unavailable or needs its native-backend update. Your uploaded PDF can be retried without uploading again.');
-        if (requireJobs && value.analysisJobsVersion !== 1) throw Error('The background newsletter analysis backend update is pending. Your uploaded PDF can be resumed after deployment.');
+            throw Error('The newsletter analysis service is unavailable or needs its native-backend update.');
+        if (requireJobs && value.analysisJobsVersion !== 1) throw Error('The background newsletter analysis backend update is pending.');
         if (!value.configured)
-            throw Error('Gemini is not configured on the secure server. The PDF can be retained for retry or published with AI turned off.');
+            throw Error('Gemini is not configured on the secure server. You can turn off AI and upload the PDF.');
         if (!Number.isSafeInteger(value.maxPdfBytes) || value.maxPdfBytes <= 0)
             throw Error('The analysis service did not declare a valid PDF size limit.');
         if (bytes > value.maxPdfBytes)

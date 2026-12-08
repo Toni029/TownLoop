@@ -13,14 +13,14 @@ import {
 import type { NewsletterConfig } from "../models";
 import { Action, Copy, ErrorNotice, Field, NewsDialog } from "./ui";
 import { pickPdf, type PickedPdf } from "./files";
-import { editionKey, hasUploadedNewsletter } from "./model";
+import { editionKey } from "./model";
 import { approvedUser, newNewsId } from "./actions";
 import { stageEdition, finishEdition, MAX_PDF_MB } from "./edition";
 import { newUploadResume, type TransferProgress } from "./pdfTransfer";
 import { auth } from "../lib/firebase";
+import { onAuthStateChanged } from "firebase/auth";
 import { preflightAnalysis } from "./api";
-import { retainedEditions, type RetainedEdition } from "./drafts";
-import { analyzeNewsletter, findNewsletterAnalysis } from "./ai";
+import { analyzeNewsletter } from "./ai";
 import type {AnalysisProgress} from "./analysisJobs";
 import {discardNewsletterDraft, touchNewsletterDraft} from './discard';
 import { AnalysisCoverage } from "./AnalysisCoverage";
@@ -29,186 +29,142 @@ import { useReducedMotion } from "../home/hooks";
 export function UploadEdition({
   current,
   onClose,
-  onPublished,
+  onNotice,
 }: {
   current: NewsletterConfig | null;
   onClose: () => void;
-  onPublished: () => void;
+  onNotice: (message: string) => void;
 }) {
   const [reviewTab, setReviewTab] = useState<"rsvp_events" | "pinned_highlights">("rsvp_events");
   const dark = !!usePresentation()?.dark;
   const reduced = useReducedMotion();
-  const uploaded = hasUploadedNewsletter(current) ? current : null;
-  const [title, setTitle] = useState(uploaded?.editionTitle || "");
-  const [month, setMonth] = useState(uploaded?.monthEdition || "");
+  const [title, setTitle] = useState("");
+  const [month, setMonth] = useState("");
   const [file, setFile] = useState<PickedPdf | null>(null);
   const [aiEnabled, setAiEnabled] = useState(true);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [editing, setEditing] = useState("");
   const [staged, setStaged] = useState<(NewsletterConfig & {totalChunks:number;totalSize:number;sourceBytes?:number}) | null>(null);
-  const [retained, setRetained] = useState<RetainedEdition[]>([]);
-  const [finding, setFinding] = useState(false);
   const [checkingService, setCheckingService] = useState(false);
   const [analysisProgress,setAnalysisProgress]=useState<AnalysisProgress|null>(null);
   const [timing, setTiming] = useState<{preparationMs:number;elapsedMs:number;readMs:number;commitMs:number}|null>(null);
-  const [busy, setBusy] = useState(false),
-    [progress, setProgress] = useState(0);
-  const [step, setStep] = useState(-1),
-    [error, setError] = useState("");
+  const [busy, setBusy] = useState(false), [progress, setProgress] = useState(0);
+  const [step, setStep] = useState(-1), [error, setError] = useState("");
   const [editionId, setEditionId] = useState(() => newNewsId("newsletters"));
   const [expectedKey] = useState(() => editionKey(current));
+  const [owner] = useState(() => auth.currentUser?.uid);
   const lock = useRef(false);
-  const resume = useRef(newUploadResume());
+  const leaving = useRef(false);
+  const publishing = useRef(false);
+  const published = useRef(false);
+  const remoteDraft = useRef<string | null>(null);
+  const operation = useRef<Promise<unknown> | null>(null);
   const transfer = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const [bytes, setBytes] = useState<TransferProgress | null>(null);
-  const activeDraftId = step === 3 ? null : staged?.id || (bytes?.confirmedBytes ? editionId : null);
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+
+  function abandon() {
+    transfer.current?.abort();
+    const draftId = remoteDraft.current;
+    const pending = operation.current;
+    remoteDraft.current = null;
+    if (!draftId || published.current) return;
+    // A request already in flight may have committed even if its response was aborted.
+    // The backend also fences delayed writes and protects an already published edition.
+    void (async () => {
+      await pending?.catch(() => {});
+      if (!published.current && auth.currentUser?.uid === owner) {
+        try { await discardNewsletterDraft(draftId); }
+        catch { onNotice("Automatic cleanup will retry this unpublished upload."); }
+      }
+    })();
+  }
+  function close() {
+    if (leaving.current || publishing.current) return;
+    leaving.current = true;
+    abandon();
+    onClose();
+  }
   useEffect(() => {
-    if (!activeDraftId) return;
+    mounted.current = true;
+    const unsubscribe = onAuthStateChanged(auth, user => {
+      if (user?.uid !== owner && !leaving.current) {
+        leaving.current = true;
+        abandon();
+        onClose();
+      }
+    });
+    return () => {
+      mounted.current = false;
+      unsubscribe();
+      abandon();
+    };
+  }, []);
+  useEffect(() => () => file?.dispose(), [file]);
+  useEffect(() => {
+    if (!activeDraftId || step === 3) return;
     let stopped = false, touching = false;
     const touch = async () => {
-      if (stopped || touching || AppState.currentState !== 'active') return;
+      if (stopped || touching || AppState.currentState !== 'active' || auth.currentUser?.uid !== owner) return;
       touching = true;
       try { await touchNewsletterDraft(activeDraftId); }
-      catch { /* The background heartbeat must not replace the analysis or publish status. */ }
+      catch { /* Activity refresh does not replace the operation status. */ }
       finally { touching = false; }
     };
-    void touch();
     const timer = setInterval(() => void touch(), 5 * 60 * 1000);
     const listener = AppState.addEventListener('change', state => { if (state === 'active') void touch(); });
     return () => { stopped = true; clearInterval(timer); listener.remove(); };
-  }, [activeDraftId]);
-  useEffect(() => () => file?.dispose(), [file]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; transfer.current?.abort(); }; }, []);
+  }, [activeDraftId, step, owner]);
   const [bar] = useState(() => new Animated.Value(0));
   useEffect(() => {
-    Animated.timing(bar, {
-      toValue: progress,
-      duration: reduced ? 0 : 400,
-      useNativeDriver: false,
-    }).start();
+    Animated.timing(bar, { toValue: progress, duration: reduced ? 0 : 400, useNativeDriver: false }).start();
   }, [bar, progress, reduced]);
-  function resetDraft() {
-    setAnalysisProgress(null);
-    setTiming(null);
-    resume.current = newUploadResume();
-    setBytes(null);
-    setEditionId(newNewsId("newsletters"));
-    setStaged(null);
-    setResult(null);
-    setEditing("");
-    setProgress(0);
-    setStep(-1);
-    setError("");
-  }
-  const recoveryState = useRef({blocked:false, draftId:''});
-  useEffect(() => { recoveryState.current = {blocked:!!file || !!result || step === 3, draftId:staged?.id || ''}; }, [file,result,step,staged?.id]);
-  // Reconnect only: opening/foregrounding never creates or retries a Gemini job.
-  useEffect(() => {
-    let alive = true;
-    const reconnect = async () => {
-      if (lock.current || recoveryState.current.blocked || AppState.currentState !== 'active') return;
-      const owner = auth.currentUser?.uid;
-      if (!owner) return;
-      lock.current = true;
-      try {
-        const drafts = await retainedEditions();
-        for (const draft of drafts.filter(d => !d.partial && !d.discardPending && d.uploadedBy === owner && (!recoveryState.current.draftId || recoveryState.current.draftId === d.id))) {
-          const job = await findNewsletterAnalysis(draft);
-          if (!alive || recoveryState.current.blocked || auth.currentUser?.uid !== owner) return;
-          if (!job) continue;
-          setFile(null); setStaged(draft); setEditionId(draft.id);
-          if (!recoveryState.current.draftId) { setTitle(draft.editionTitle || ''); setMonth(draft.monthEdition || ''); }
-          setStep(1); setProgress(100); setAnalysisProgress(job);
-          if (job.state === 'failed' || job.state === 'cancelled') { setError(job.error || 'Analysis paused. Retry using the retained PDF.'); return; }
-          setBusy(true);
-          const controller = new AbortController(); transfer.current = controller;
-          const restored = await analyzeNewsletter(draft, true, {resumeOnly:true,signal:controller.signal,onProgress:value=>{if(alive)setAnalysisProgress(value);}});
-          if (alive && auth.currentUser?.uid === owner && restored) { setResult(restored); setError(''); }
-          return;
-        }
-      } catch (e) { if (alive && auth.currentUser?.uid === owner) setError(e instanceof Error ? e.message : 'Unable to reconnect. The PDF is retained.'); }
-      finally { if (alive) { lock.current = false; transfer.current = null; setBusy(false); } }
-    };
-    void reconnect();
-    const listener = AppState.addEventListener('change', state => { if (state === 'active') void reconnect(); });
-    return () => { alive = false; listener.remove(); };
-  }, []);
   async function select() {
-    if (lock.current) return;
+    if (lock.current || leaving.current) return;
     lock.current = true;
     setBusy(true);
+    setError("");
     try {
       const next = await pickPdf();
-      if (next) {
-        if (!mounted.current) { next.dispose(); return; }
-        resetDraft();
-        setFile(next);
-        const found = next.name.match(
-          /(January|February|March|April|May|June|July|August|September|October|November|December)[ _-]*(20\d{2})/i,
-        );
-        if (found) {
-          const label = `${found[1]} ${found[2]}`;
-          setTitle(`The Breeze: ${label}`);
-          setMonth(label);
-        }
-      }
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Unable to select PDF.");
+      if (!next) return;
+      if (!mounted.current || leaving.current || auth.currentUser?.uid !== owner) { next.dispose(); return; }
+      abandon();
+      setEditionId(newNewsId("newsletters"));
+      setFile(next);
+      setStaged(null);
+      setActiveDraftId(null);
+      setResult(null);
+      setEditing("");
+      setProgress(0);
+      setStep(-1);
+      setAnalysisProgress(null);
+      setBytes(null);
+      setTiming(null);
+      const label = next.name.match(/(January|February|March|April|May|June|July|August|September|October|November|December)[ _-]*(20\d{2})/i);
+      setTitle(label ? `The Breeze: ${label[1]} ${label[2]}` : "");
+      setMonth(label ? `${label[1]} ${label[2]}` : "");
+    } catch(e) {
+      if (mounted.current && !leaving.current) setError(e instanceof Error ? e.message : "Unable to select PDF.");
     } finally {
       lock.current = false;
-      setBusy(false);
+      if (mounted.current && !leaving.current) setBusy(false);
     }
-  }
-  async function findRetained() {
-    if (lock.current) return;
-    lock.current = true; setBusy(true); setFinding(true); setError("");
-    try { const values = await retainedEditions(); setRetained(values); if (!values.length) setError("No recoverable unpublished PDF was found."); }
-    catch (e) { setError(e instanceof Error ? e.message : "Unable to check retained PDFs."); }
-    finally { setFinding(false); setBusy(false); lock.current = false; }
-  }
-  async function discard(id: string) {
-    if (lock.current) return;
-    lock.current = true; setBusy(true); setError('');
-    try {
-      await discardNewsletterDraft(id);
-      if (!mounted.current) return;
-      setRetained(values => values.filter(value => value.id !== id));
-      if (id === editionId) { setFile(null); resetDraft(); }
-    } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : 'Unable to discard this upload. Retry.'); }
-    finally { lock.current = false; if (mounted.current) setBusy(false); }
-  }
-  async function resumeRetained(draft: RetainedEdition) {
-    if (lock.current || draft.discardPending) return;
-    if (!draft.partial) {
-      setFile(null); setStaged(draft); setEditionId(draft.id); setTitle(draft.editionTitle || ""); setMonth(draft.monthEdition || ""); setResult(null); setStep(0); setProgress(100); setBytes({confirmedBytes:draft.sourceBytes,totalBytes:draft.sourceBytes,percent:100}); setRetained([]); setError("");
-      return;
-    }
-    lock.current = true; setBusy(true); setError("");
-    try {
-      const original = await pickPdf();
-      if (!original) return;
-      if (!mounted.current) { original.dispose(); return; }
-      if (original.size !== draft.sourceBytes) { original.dispose(); throw Error("Select the original PDF to resume this partial upload. Its size does not match."); }
-      // stageEdition proves all confirmed chunk hashes match before writing anything.
-      resume.current = newUploadResume(); setFile(original); setStaged(null); setEditionId(draft.id);
-      setTitle(draft.editionTitle || ""); setMonth(draft.monthEdition || ""); setResult(null); setStep(0); setProgress(0); setBytes(null); setRetained([]); setTiming(null);
-    } catch (e) { setError(e instanceof Error ? e.message : "Unable to resume this PDF."); }
-    finally { lock.current = false; setBusy(false); }
   }
   function editDetails() {
     // Edition/title edits must not discard confirmed or partial PDF transfer state.
     setResult(null); setEditing(""); setError("");
   }
   async function publish() {
-    if (lock.current || (!file && !staged)) return;
+    if (lock.current || leaving.current || (!file && !staged)) return;
     lock.current = true;
     setBusy(true);
     setError("");
     const controller = new AbortController();
     transfer.current = controller;
-    const owner = auth.currentUser?.uid;
+    let processing = false;
     try {
+      if (!owner || auth.currentUser?.uid !== owner) throw Error("Please sign in again.");
       let metadata = staged;
       if (aiEnabled && !result) {
         setCheckingService(true);
@@ -233,14 +189,22 @@ export function UploadEdition({
           isRemoved: false,
           pageImages: [],
         } as NewsletterConfig;
+        if (leaving.current) return;
+        processing = true;
+        remoteDraft.current = editionId;
+        setActiveDraftId(editionId);
         setStep(0);
-        setProgress(bytes?.percent || 0);
-        metadata = await stageEdition(config, file, setProgress, {
-          signal: controller.signal, resume: resume.current, onTransfer: setBytes, onMetrics: setTiming,
+        setProgress(0);
+        const upload = stageEdition(config, file, setProgress, {
+          signal: controller.signal, resume: newUploadResume(), onTransfer: setBytes, onMetrics: setTiming,
         });
+        operation.current = upload;
+        metadata = await upload;
+        if (leaving.current || !mounted.current) return;
         setStaged(metadata);
+        if (!aiEnabled) return;
       }
-      if (!metadata) throw new Error("Select a PDF or resume a retained upload.");
+      if (!metadata) throw new Error("Select a PDF to start the upload.");
       metadata = { ...metadata, editionTitle: title.trim(), monthEdition: month.trim() };
       if (aiEnabled && !result) {
         setStep(1);
@@ -248,30 +212,44 @@ export function UploadEdition({
         setProgress(100);
         if (auth.currentUser?.uid !== owner) throw new Error("Please sign in again.");
         // Reference-only request: the server reuses confirmed Firebase bytes, never a second phone upload.
-        const extracted = await analyzeNewsletter(metadata, true, {signal:controller.signal,onProgress:value=>{if(mounted.current)setAnalysisProgress(value);}});
-        if (!mounted.current) return;
+        processing = true;
+        const analysis = analyzeNewsletter(metadata, true, {signal:controller.signal,onProgress:value=>{if(mounted.current && !leaving.current)setAnalysisProgress(value);}});
+        operation.current = analysis;
+        const extracted = await analysis;
+        if (!mounted.current || leaving.current) return;
         setResult(extracted);
         setProgress(100);
         // Keep the current newsletter live until the manager approves this inline review.
         return;
       }
+      if (leaving.current || !mounted.current) return;
       setStep(2);
       if (auth.currentUser?.uid !== owner) throw new Error("Please sign in again.");
       setProgress(100);
       const items = aiEnabled && result ? analysisItems(result, metadata) : [];
-      await finishEdition(metadata, expectedKey, items);
-      setProgress(100);
-      setStep(3);
-      onPublished();
+      publishing.current = true;
+      const publication = finishEdition(metadata, expectedKey, items);
+      operation.current = publication;
+      await publication;
+      published.current = true;
+      remoteDraft.current = null;
+      if (mounted.current && !leaving.current) { setProgress(100); setStep(3); }
     } catch (e) {
-      if (!mounted.current) return;
-      setError(
-        `${e instanceof Error ? e.message : "Unable to publish newsletter."} Your current newsletter has not been replaced.`,
-      );
+      if (!mounted.current || leaving.current) return;
+      const message = e instanceof Error ? e.message : "Unable to complete the newsletter.";
+      if (processing) {
+        onNotice(message);
+        close();
+      } else {
+        setError(message);
+        setStep(staged ? (result ? 1 : 0) : -1);
+      }
     } finally {
+      publishing.current = false;
+      operation.current = null;
       transfer.current = null;
       lock.current = false;
-      setBusy(false);
+      if (mounted.current && !leaving.current) setBusy(false);
     }
   }
   const labels = [
@@ -289,8 +267,8 @@ export function UploadEdition({
       tone="green"
       icon={FileText}
       subtitle={reviewing ? `${month || title} · Review and edit before publishing` : "Share your monthly edition"}
-      busy={busy && step !== 1}
-      onClose={onClose}
+      busy={busy && step === 2}
+      onClose={close}
     >
       {!reviewing && step !== 3 && (
         <>
@@ -318,9 +296,6 @@ export function UploadEdition({
                 : staged?.fileSize || `PDF documents up to ${MAX_PDF_MB} MB`}
             </Copy>
           </Pressable>
-          <Action label={finding ? "Checking retained PDFs…" : "Resume an uploaded PDF"} disabled={busy} onPress={() => void findRetained()} />
-          {retained.map(draft => <View key={draft.id} style={{gap:8}}><Action disabled={busy||draft.discardPending} label={`${draft.fileName} · ${draft.fileSize} · ${draft.discardPending ? 'Discard pending — retry discard' : draft.partial ? `Resume ${draft.confirmedChunks}/${draft.totalChunks} parts — select original PDF` : new Date(draft.retainedAt).toLocaleString()}`} onPress={() => void resumeRetained(draft)} /><Action icon={Trash2} disabled={busy} label="Discard uploaded PDF" onPress={() => void discard(draft.id)} /></View>)}
-          {!!staged && <Copy>PDF upload is retained. Retry analysis or publish with AI turned off; no PDF re-upload is needed.</Copy>}
           <Field
             label="Edition Title *"
             value={title}
@@ -403,9 +378,7 @@ export function UploadEdition({
             <Sparkles size={20} color="#059669" />
             <Copy weight="bold">
               {step === 1
-                ? error
-                  ? "Analysis paused — retry available"
-                  : busy
+                ? busy
                     ? "AI is reading your newsletter…"
                     : "Analysis ready for review"
                 : `${labels[step]} · ${progress}%`}
@@ -413,8 +386,8 @@ export function UploadEdition({
           </View>
           {step === 0 && <>
             <Copy>{bytes ? `${(bytes.confirmedBytes / 1048576).toFixed(1)} / ${(bytes.totalBytes / 1048576).toFixed(1)} MB confirmed` : "Preparing PDF transfer…"}</Copy>
-            <Copy>Progress counts Firebase-confirmed PDF bytes. Temporary connection problems retry automatically; cancel pauses safely. Your current newsletter stays live until publishing finishes.</Copy>
-            {busy && <Action label="Cancel upload" onPress={() => transfer.current?.abort()} />}
+            <Copy>Progress counts Firebase-confirmed PDF bytes. Temporary connection problems retry automatically. Canceling requests cleanup of the unpublished upload.</Copy>
+
           </>}
           {step === 1 && <Copy>PDF upload complete · 100%. AI analysis is a separate step.</Copy>}
           {step === 1 && !!analysisProgress && <Copy>{analysisProgress.state === 'queued' ? 'Queued securely' : analysisProgress.state === 'retrying' ? 'Retrying the remaining pages' : 'Reading newsletter pages'} · {analysisProgress.completedBatches}/{analysisProgress.totalBatches || '…'} checks saved · attempt {analysisProgress.attempt || 1}</Copy>}
@@ -423,7 +396,7 @@ export function UploadEdition({
               <ActivityIndicator color="#059669" />
               <Copy>
                 Large PDFs can take a few minutes. Alternate models are tried
-                automatically; saved page groups are kept. You can close this window and resume later. Your current newsletter stays live.
+                automatically during this upload. Closing requests cleanup of the unpublished upload.
               </Copy>
             </View>
           )}
@@ -475,12 +448,6 @@ export function UploadEdition({
               </Copy>
             ))}
           </View>
-          {result && step === 1 && !busy && (
-            <Copy>
-              Analysis ready. Review below, then tap Upload &amp; Publish to
-              finish.
-            </Copy>
-          )}
         </View>
       )}
       {result && step !== 3 && (
@@ -621,10 +588,10 @@ export function UploadEdition({
         </>
       )}
       {!!error && <ErrorNotice message={error} />}
-      {step !== 3 && <Copy>Unpublished PDFs are retained for recovery until discarded. Automatic 24-hour cleanup is not active. Published newsletters are kept.</Copy>}
-      {step !== 3 && !!(staged || bytes?.confirmedBytes) && <Action icon={Trash2} label="Discard uploaded PDF" disabled={busy} onPress={() => void discard(editionId)} />}
+      {reviewing && <Action label="Choose a different PDF" disabled={busy} onPress={() => void select()} />}
+      {step !== 3 && <Action label="Cancel" disabled={busy && step === 2} onPress={close} />}
       {step === 3 ? (
-        <Action label="Done" icon={Check} onPress={onClose} />
+        <Action label="Done" icon={Check} onPress={close} />
       ) : (
         <Pressable
           accessibilityRole="button"
@@ -651,7 +618,7 @@ export function UploadEdition({
           >
             <Upload size={23} color="white" />
             <Copy weight="bold" style={{ color: "white", fontSize: 18 }}>
-              {busy ? "Working…" : "Upload & Publish"}
+              {busy ? "Working…" : result || (staged && !aiEnabled) ? "Publish newsletter" : aiEnabled ? "Upload and analyze" : "Upload PDF"}
             </Copy>
           </LinearGradient>
         </Pressable>

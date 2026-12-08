@@ -245,7 +245,7 @@ export function NewsFeed({
               ? "The publication was removed. Admins and VIP residents can upload a new edition (.pdf or document) to share with the community."
               : available
                 ? newsletter?.description || "Community newsletter"
-                : "The monthly newsletter will appear here when it is uploaded."}
+                : "No newsletter is currently published."}
           </Copy>
           <View style={{ marginTop: 16, gap: 10 }}>
             {available && (
@@ -262,7 +262,7 @@ export function NewsFeed({
               <>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <View style={{ flex: 1, minWidth: 0 }}>
-                    <Action label={removed ? "Upload PDF" : available ? "Replace PDF" : "Upload New PDF"} icon={Upload} tone="sky" onPress={act("upload")} disabled={busy} />
+                    <Action label={"Upload New PDF"} icon={Upload} tone="sky" onPress={act("upload")} disabled={busy} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     {available && <Action label={busy ? "Working…" : "Re-analyze with AI"} icon={Sparkles} tone="amber" onPress={act("analyze")} disabled={busy || !newsletter} />}

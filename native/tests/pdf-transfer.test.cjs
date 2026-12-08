@@ -23,7 +23,7 @@ test('retry reuses confirmed batches after a failed commit',async()=>{
 test('pause keeps pending confirmations and retry never sends them twice',async()=>{
  const {source:pdf}=source(PDF_CHUNK_BYTES*9),resume=newUploadResume(),controller=new AbortController();let release,calls=0;
  const gate=new Promise(r=>release=r),input={source:pdf,key:'draft',resume,check(){},progress(){},async commit(){calls++;await gate;}};
- const first=transferPdf({...input,signal:controller.signal});await pause(5);controller.abort();await assert.rejects(first,/paused/);assert.equal(calls,2);
+ const first=transferPdf({...input,signal:controller.signal});await pause(5);controller.abort();await assert.rejects(first,/canceled/);assert.equal(calls,2);
  release();await transferPdf(input);assert.equal(calls,9);
 });
 test('changed identity is stopped before further writes',async()=>{

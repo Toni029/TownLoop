@@ -42,7 +42,7 @@ function client(uid) {
         if (response.status === 404) return { exists: () => false, data: () => undefined };
         assert.equal(response.status, 200);
         const data = await response.json();
-        return { exists: () => true, data: () => Object.fromEntries(Object.entries(data.fields || {}).map(([key, value]) => [key, Object.values(value)[0]])) };
+        return { exists: () => true, data: () => Object.fromEntries(Object.entries(data.fields || {}).map(([key, value]) => [key, value.integerValue !== undefined ? Number(value.integerValue) : Object.values(value)[0]])) };
       },
       set: (path, data) => save(path, data, false),
       update: (path, data) => save(path, data, true),
@@ -57,7 +57,9 @@ function client(uid) {
     const imports = {
       'firebase/firestore': { doc: (_db, ...parts) => parts.join('/'), runTransaction, serverTimestamp: () => stamp },
       './actions': { approvedUser: async () => ({ id: uid }) },
-      './firestorePdf': { pdfId: value => value },
+      '../lib/firebase': { auth: { currentUser: { uid } } },
+      './pdfTransfer': { PDF_PREFIX: 'data:application/pdf;base64,', PDF_CHUNK_BYTES: 480 * 1024 },
+      './firestorePdf': { pdfId: value => value, pdfReceipts: async id => id === 'december-fixture' ? [{ index: 0, sha256: 'f'.repeat(64), totalChunks: 1, totalSize: 44 }] : [] },
       './model': { editionKey: data => data?.id || '' },
     };
     new Function('require', 'module', 'exports', code)(name => imports[name] || {}, module, module.exports);
@@ -66,7 +68,7 @@ function client(uid) {
   return { load, runTransaction };
 }
 const uploaded = { id: 'december-fixture', uploadState: 'uploaded', uploadedBy: 'manager', editionTitle: 'December',
-  monthEdition: 'December 2026', sourceBytes: 12, totalChunks: 1, totalSize: 44, hasFirestoreBlob: true, uploadBudgetId: 'retained-ticket' };
+  monthEdition: 'December 2026', sourceBytes: 12, totalChunks: 1, totalSize: 44, pdfUrl: 'firestore:december-fixture', fileUrl: 'firestore:december-fixture', hasFirestoreBlob: true, uploadBudgetId: 'retained-ticket' };
 test.before(async () => {
   const rules = readFileSync(process.env.TOWNLOOP_LIVE_RULES || 'firestore.rules', 'utf8');
   const installed = await fetch('http://' + host + '/emulator/v1/projects/' + project + ':securityRules', {
@@ -92,7 +94,7 @@ test('live rules reject the old draftActivityAt heartbeat, but permit the native
   await assert.rejects(client('resident').load('native/src/news/discard.ts').touchNewsletterDraft('december-fixture'), /HTTP 403/);
   assert.equal((await (await get('newsletters/current')).json()).fields.id.stringValue, 'november-fixture');
 });
-test('a reopened retained draft can publish only through the explicit atomic publish call', async () => {
+test('a verified upload can publish only through the explicit atomic publish call', async () => {
   const metadata = { ...uploaded, retainedAt: '2026-12-08T00:00:00Z', partial: false, discardPending: false, confirmedChunks: 1 };
   const managerClient = client('manager');
   const { analysisItems } = managerClient.load('native/src/news/analysisModel.ts');
@@ -102,9 +104,10 @@ test('a reopened retained draft can publish only through the explicit atomic pub
   }, metadata);
   assert.equal(items.length, 2);
   const manager = managerClient.load('native/src/news/edition.ts');
-  await assert.rejects(client('resident').load('native/src/news/edition.ts').finishEdition(metadata, 'november-fixture', items), /HTTP 403/);
+  await assert.rejects(client('resident').load('native/src/news/edition.ts').finishEdition(metadata, 'november-fixture', items), /uploader/);
   assert.equal((await (await get('newsletters/current')).json()).fields.id.stringValue, 'november-fixture');
   for (const item of items) assert.equal((await get(item.collection + '/' + item.id)).status, 404);
+  await assert.rejects(manager.finishEdition({ ...metadata, id: 'incomplete' }, 'november-fixture', items), /full PDF/);
   await manager.finishEdition(metadata, 'november-fixture', items);
   const pointer = (await (await get('newsletters/current')).json()).fields;
   assert.equal(pointer.id.stringValue, uploaded.id);

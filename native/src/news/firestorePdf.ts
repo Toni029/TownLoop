@@ -8,7 +8,7 @@ export const documentBase = `https://firestore.googleapis.com/v1/${database}/doc
 export function pdfId(id: string) { if (!/^[a-zA-Z0-9_-]{1,100}$/.test(id) || id === 'current')
     throw Error('Invalid newsletter draft.'); return id; }
 type RetryOptions = { ownerUid?: string; timeoutMs?: number; attempts?: number; wait?: (ms: number, signal?: AbortSignal | null) => Promise<void>; reconcile?: () => Promise<any> };
-function paused() { return Error('Upload paused. Confirmed PDF data is retained; retry to resume.'); }
+function paused() { return Error('Newsletter upload was canceled.'); }
 function wait(ms: number, signal?: AbortSignal | null) {
     return new Promise<void>((resolve, reject) => {
         const stop = () => { clearTimeout(timer); signal?.removeEventListener('abort', stop); reject(paused()); };
@@ -48,7 +48,7 @@ export async function pdfRequest(path: string, init: RequestInit = {}, options: 
                 const body = response.status === 403 ? await response.json().catch(() => null) : null;
                 const metadataOnly = response.status === 403 &&
                     body?.error?.message === 'Metadata operations require admin authentication.';
-                throw Object.assign(Error(metadataOnly ? 'Legacy upload discovery requires the secure newsletter service.' : response.status === 403 ? 'Your account is not authorized to manage newsletters. Reopen News and sign in again.' : `Firebase PDF transfer failed (${response.status}). Confirmed data is retained.`), {
+                throw Object.assign(Error(metadataOnly ? 'Legacy upload discovery requires the secure newsletter service.' : response.status === 403 ? 'Your account is not authorized to manage newsletters. Reopen News and sign in again.' : `Firebase PDF transfer failed (${response.status}). `), {
                     permanent: true,
                     ...(metadataOnly ? {code: 'firestore-metadata-auth-required'} : {}),
                 });
@@ -66,7 +66,7 @@ export async function pdfRequest(path: string, init: RequestInit = {}, options: 
             if (options.reconcile) { const confirmed = await options.reconcile(); if (confirmed) return confirmed; }
         }
     }
-    throw Error('The connection to Firebase is unavailable or too slow. Check your Wi-Fi/mobile connection and retry. Confirmed PDF data is retained; a completed upload does not need uploading again.');
+    throw Error('The connection to Firebase is unavailable or too slow. Check your Wi-Fi/mobile connection and retry.');
 }
 export async function chunkDigest(data: string) { return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, data); }
 export type PdfReceipt = { index: number; sha256: string; totalChunks: number; totalSize: number };
@@ -104,5 +104,5 @@ export async function savePdfDraft(id: string, metadata: Record<string, unknown>
         else if (Array.isArray(value) && value.length === 0) fields[key] = {arrayValue: {values: []}};
     }
     const result = await pdfRequest(':commit', {method: 'POST', signal, body: JSON.stringify({writes: [{update: {name: `${database}/documents/newsletters/${id}`, fields}, updateTransforms: [{fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME'}]}]})});
-    if (result?.writeResults?.length !== 1) throw Error('Firebase did not confirm the PDF draft. Retry the retained upload.');
+    if (result?.writeResults?.length !== 1) throw Error('Firebase did not confirm the PDF draft. ');
 }

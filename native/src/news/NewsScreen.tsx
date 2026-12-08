@@ -19,7 +19,7 @@ import {
   saveHighlight,
   setRsvp,
 } from "./actions";
-import { Copy, NewsDialog, Action } from "./ui";
+import { Copy, NewsDialog, Action, ErrorNotice } from "./ui";
 import { PdfReader } from "./PdfReader";
 import { UploadEdition } from "./UploadEdition";
 import { removeEdition, purgeRemovedEdition } from "./edition";
@@ -44,6 +44,7 @@ export default function NewsScreen() {
   const [reader, setReader] = useState<NewsletterConfig | null>(null);
   const [analysis, setAnalysis] = useState<NewsletterConfig | null>(null);
   const [upload, setUpload] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState("");
   const [message, setMessage] = useState("");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,6 +87,7 @@ export default function NewsScreen() {
         if (news.newsletter) void perform(() => sharePdf(news.newsletter!));
         break;
       case "upload":
+        setUploadNotice("");
         setUpload(true);
         break;
       case "analyze":
@@ -160,11 +162,13 @@ export default function NewsScreen() {
       {manager && analysis && (
         <AnalysisReview config={analysis} onClose={() => setAnalysis(null)} />
       )}
+      {!!uploadNotice && <ErrorNotice message={uploadNotice} />}
       {manager && upload && (
         <UploadEdition
+          key={user?.uid}
           current={news.newsletter}
           onClose={() => setUpload(false)}
-          onPublished={() => setToast("Newsletter published successfully.")}
+          onNotice={setUploadNotice}
         />
       )}
       {reader && editionKey(reader) === editionKey(news.newsletter) && (
@@ -175,6 +179,7 @@ export default function NewsScreen() {
             manager
               ? () => {
                   setReader(null);
+                  setUploadNotice("");
                   setUpload(true);
                 }
               : undefined

@@ -34,7 +34,7 @@ export type UploadResume = {
 };
 export const newUploadResume = (): UploadResume => ({ batches: new Map() });
 export class PdfUploadCancelled extends Error {
-    constructor() { super('Upload paused. Retry to resume confirmed progress.'); this.name = 'PdfUploadCancelled'; }
+    constructor() { super('Newsletter upload was canceled.'); this.name = 'PdfUploadCancelled'; }
 }
 function waitForCommit(promise: Promise<void>, signal?: AbortSignal, timeoutMs?: number): Promise<void> {
     return new Promise((resolve, reject) => {

@@ -12,7 +12,6 @@ import {
 } from "firebase/firestore";
 import { deleteObject, ref } from "firebase/storage";
 import type { NewsletterConfig } from "../models";
-import type { RetainedEdition } from "./drafts";
 import { app, auth, db, storage } from "../lib/firebase";
 import { approvedUser } from "./actions";
 import { assemblePdf, editionKey, hasUploadedNewsletter } from "./model";
@@ -211,8 +210,7 @@ export async function stageEdition(
   return metadata;
 }
 export async function finishEdition(
-  metadata: NewsletterConfig & { totalChunks: number; totalSize: number } &
-    Partial<Pick<RetainedEdition, "retainedAt" | "partial" | "discardPending" | "confirmedChunks">>,
+  metadata: NewsletterConfig & { totalChunks: number; totalSize: number; sourceBytes?: number; uploadBudgetId?: string },
   expectedKey: string,
   items: {
     id: string;
@@ -220,10 +218,21 @@ export async function finishEdition(
     data: Record<string, unknown>;
   }[] = [],
 ) {
-  await approvedUser(true);
-  // Recovery-only fields belong to the uploader, outside Firestore's edition schema.
-  const { retainedAt: _retainedAt, partial: _partial, discardPending: _discardPending,
-    confirmedChunks: _confirmedChunks, ...config } = metadata;
+  const user = await approvedUser(true);
+  const uid = auth.currentUser?.uid;
+  if (!uid || String(user.id) !== uid || metadata.uploadedBy !== uid) throw Error("Please sign in as the uploader.");
+  const { id, editionTitle, monthEdition, description, pdfUrl, fileUrl, fileName, fileType, fileSize,
+    pageImages, uploadedAt, uploadedBy, isCustomUpload, isRemoved, totalChunks, totalSize, sourceBytes, uploadBudgetId } = metadata;
+  const config = { id, editionTitle, monthEdition, description, pdfUrl, fileUrl, fileName, fileType, fileSize,
+    pageImages, uploadedAt, uploadedBy, isCustomUpload, isRemoved, totalChunks, totalSize, sourceBytes, uploadBudgetId, hasFirestoreBlob: true };
+  const fields = Object.fromEntries(Object.entries(config).filter(([, value]) => value !== undefined));
+  const receipts = await pdfReceipts(id);
+  if (!Number.isSafeInteger(sourceBytes) || !sourceBytes || totalChunks !== Math.ceil(sourceBytes / PDF_CHUNK_BYTES) ||
+      totalSize !== PDF_PREFIX.length + Math.ceil(sourceBytes / 3) * 4 ||
+      receipts.length !== totalChunks || new Set(receipts.map(receipt => receipt.index)).size !== totalChunks ||
+      !receipts.every(receipt => Number.isInteger(receipt.index) && receipt.index >= 0 && receipt.index < totalChunks &&
+        /^[a-f0-9]{64}$/.test(receipt.sha256) && receipt.totalChunks === totalChunks && receipt.totalSize === totalSize))
+    throw Error("The full PDF upload could not be verified. Nothing was published.");
   await runTransaction(db, async (tx) => {
     const pointer = doc(db, "newsletters", "current");
     const old = await tx.get(pointer);
@@ -235,28 +244,25 @@ export async function finishEdition(
       throw new Error(
         "Another administrator changed the newsletter. Refresh before publishing.",
       );
+    const draft = doc(db, "newsletters", id);
+    const pending = (await tx.get(draft)).data();
+    if (auth.currentUser?.uid !== uid || pending?.uploadState !== "uploaded" ||
+      pending.uploadedBy !== uid || pending.id !== id || pending.pdfUrl !== `firestore:${id}` ||
+      pending.fileUrl !== `firestore:${id}` || pending.sourceBytes !== sourceBytes ||
+      pending.totalChunks !== totalChunks || pending.totalSize !== totalSize || pending.uploadBudgetId !== uploadBudgetId)
+      throw Error("This upload changed or was canceled. Nothing was published.");
     for (const item of items)
       tx.set(doc(db, item.collection, item.id), item.data);
-    tx.set(doc(db, "newsletters", config.id), { ...config, uploadState: "published" });
+    tx.set(draft, { ...fields, uploadState: "published", updatedAt: serverTimestamp() });
     // PDF bytes live at the immutable edition id. Publishing only the pointer
     // stays below Firestore's 10 MiB transaction limit for the real 16 MiB issue.
     // Web useNewsletterPdf already resolves config.id before its legacy fallback.
     tx.set(pointer, {
-      ...config,
+      ...fields,
       uploadState: "published",
       hasFirestoreBlob: false,
       totalChunks: 0,
       totalSize: 0,
     });
   });
-}
-export async function publishEdition(
-  config: NewsletterConfig,
-  dataUrl: string,
-  expectedKey: string,
-  onProgress: (percent: number) => void,
-) {
-  const metadata = await stageEdition(config, dataUrl, onProgress);
-  await finishEdition(metadata, expectedKey);
-  onProgress(100);
 }
